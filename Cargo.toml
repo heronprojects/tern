@@ -1,0 +1,40 @@
+[package]
+name = "tern"
+version = "0.3.0"
+edition = "2021"
+description = "Tern, a small private keyboard-first web browser for Windows"
+
+[dependencies]
+wry = "0.58"
+winit = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
+# Same versions wry already uses, so no extra crate is built.
+webview2-com = "0.39"
+windows-core = "0.62"
+# Same version winit already uses, so no extra crate is built.
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

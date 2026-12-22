@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to Tern. Newest first.
+
+## 0.3.0
+
+First public release of Tern.
+
+- Built-in updater: open tern://update, click "Check for update", then "Download update" and
+  Tern closes and starts again with the new version by itself. Tern also checks quietly once
+  a few seconds after start and tells you when something newer is out.
+- Tern Assistant: a small AI that runs only on your PC (IBM Granite 4.2 3B through llama.cpp).
+  It answers by itself, opens websites and searches in Silent Tern, and never saves your messages.
+- Silent Tern: a separate black-and-white window that sends everything through Tor, starts with
+  a fresh throwaway profile and a new fake computer identity every time, and keeps nothing.
+- Tern Passwords: saved logins in an encrypted vault (PBKDF2-HMAC-SHA256 + AES-256-GCM with one
+  master password that is never stored). Fills in sign-in forms and can be reset by forgetting
+  the master password, which deletes every saved login for good.
+- Smooth page slides when switching tabs or opening a new one, pages slide out when a tab is
+  closed, new tabs grow into the strip, and dragging the window fades to the theme colour with
+  the Tern icon in the middle.
+- Privacy and security: tracker blocking, no telemetry, no accounts, Silent Tern for anything
+  the assistant opens, and an encrypted password vault.
+- Keyboard first: Ctrl+L address bar, Ctrl+T new tab, Ctrl+F find, Ctrl+R reload, Ctrl+Shift+N
+  Silent Tern, Ctrl+Shift+A Tern Assistant, H / L back and forward.
+- A right click inside a page opens a small menu with Inspect (WebView2 developer tools).
+
+## 0.2.0
+
+Internal version: Silent Tern, Tern Assistant, Tern Passwords.
+
+## 0.1.0
+
+First working build: tabs, address bar, history, bookmarks, settings.
