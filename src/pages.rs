@@ -62,6 +62,7 @@ const LIGHT_VARS: &str = r#"
 
 const BASE_CSS: &str = r#"
   * { box-sizing: border-box; }
+  .hidden { display: none !important; }
   html { font-size: calc(13px * __SCALE__); }
   body.compact { font-size: 0.93em; }
   html, body {

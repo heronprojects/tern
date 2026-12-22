@@ -2,6 +2,10 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.1
+
+- Fixed: the Updates page (tern://update) showed an empty box while there was no new version.
+
 ## 0.3.0
 
 First public release of Tern.
