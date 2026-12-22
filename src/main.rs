@@ -894,16 +894,23 @@ impl App {
                     return;
                 }
                 let note = match &action {
-                    Action::OpenSilent(url) | Action::SearchSilent(url) => {
+                    Action::SearchSilent(url) => {
                         let host = url.split('/').nth(2).unwrap_or("");
                         format!("Opened {host} in Silent Tern")
                     }
                     Action::TernPage(page) => format!("Opened {page}"),
-                    Action::None => String::new(),
+                    Action::OpenSilent(_) | Action::None => String::new(),
                 };
-                self.assistant.messages.push(json!({ "from": "tern", "text": text, "note": note }));
+                let mut message = json!({ "from": "tern", "text": text, "note": note });
+                if let Action::OpenSilent(url) = &action {
+                    // The user chooses where the website opens: normal Tern or Silent Tern.
+                    let site = url.split('/').nth(2).unwrap_or("");
+                    message["ask"] = json!({ "url": url, "site": site });
+                }
+                self.assistant.messages.push(message);
                 match action {
-                    Action::OpenSilent(url) => self.open_silent(&url, false),
+                    // Waits for "Open in Tern" / "Silent Tern" in the chat.
+                    Action::OpenSilent(_) => {}
                     // Searches the assistant makes for itself stay in the background.
                     Action::SearchSilent(url) => self.open_silent(&url, true),
                     Action::TernPage(page) => self.new_tab(Some(&format!("tern://{page}"))),
@@ -1714,6 +1721,41 @@ impl App {
         // A page that was sliding away because its tab closed is gone for good now.
         self.leaving_tab.borrow_mut().take();
         self.apply_clip();
+    }
+
+    /// The user picked where a website the assistant suggested should open: a normal tab or
+    /// Silent Tern. The chat message keeps the answer and loses the buttons.
+    fn on_assistant_open(&mut self, index: usize, mode: &str) {
+        if self.silent.is_some() {
+            return;
+        }
+        let Some(url) = self
+            .assistant
+            .messages
+            .get(index)
+            .and_then(|message| message.get("ask"))
+            .and_then(|ask| ask.get("url"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let Some(url) = assistant::safe_site(&url, &url) else {
+            return;
+        };
+        let host = url.split('/').nth(2).unwrap_or("").to_string();
+        let opened = if mode == "tern" {
+            self.new_tab(Some(&url));
+            format!("Opened {host} in Tern")
+        } else {
+            self.open_silent(&url, false);
+            format!("Opened {host} in Silent Tern")
+        };
+        if let Some(message) = self.assistant.messages.get_mut(index).and_then(Value::as_object_mut) {
+            message.insert("note".into(), json!(opened));
+            message.remove("ask");
+        }
+        self.assistant.dirty.set(true);
     }
 
     /// Fades the window to the theme colour with the Tern icon in the middle while it is dragged.
@@ -2908,6 +2950,13 @@ impl App {
             "update_download" => {
                 if trusted && self.is_update_tab(tab_id) {
                     self.start_update_download();
+                }
+            }
+            "assistant_open" => {
+                if trusted && tab_id.is_none() {
+                    let index = value.get("index").and_then(Value::as_u64).map_or(usize::MAX, |n| n as usize);
+                    let mode = value.get("mode").and_then(Value::as_str).unwrap_or("silent");
+                    self.on_assistant_open(index, mode);
                 }
             }
             "assistant" => {

@@ -2,6 +2,12 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.3
+
+- Tern Assistant: asking it to open a website now asks you where it should open - pick "Open in
+  Tern" for a normal tab or "Silent Tern" for the private window. Nothing opens on its own.
+  Searches still run in the background in Silent Tern.
+
 ## 0.3.2
 
 - Fixed: after a laggy click the window could stop being draggable (and resizable) until Tern was

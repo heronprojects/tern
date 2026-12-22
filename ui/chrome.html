@@ -596,6 +596,10 @@
   .as-info ul { margin: 0 0 12px; padding-left: 18px; }
   .as-btn { height: 30px; padding: 0 14px; background: var(--accent); color: var(--accent-text); border-radius: 2px; }
   .as-btn:hover { filter: brightness(1.1); }
+  .as-ask { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: -6px 0 14px; color: var(--muted); font-size: 0.94em; }
+  .as-btn.plain { height: 26px; padding: 0 10px; background: transparent; border: 1px solid var(--field-border); color: var(--text); font-size: 0.95em; }
+  .as-btn.plain:hover { background: var(--hover); filter: none; }
+  .as-btn.plain:disabled { opacity: 0.45; }
   .as-bar { height: 3px; margin: 10px 0; background: var(--sep); }
   .as-bar div { height: 100%; background: var(--accent); }
   #as-foot { flex: 0 0 auto; padding: 8px 10px 10px; border-top: 1px solid var(--sep); }
@@ -1452,7 +1456,12 @@
   on("as-close", function () { send({ type: "action", action: "assistant" }); });
   on("as-clear", function () { send({ type: "assistant_clear" }); asInput.focus(); });
   asLog.addEventListener("click", function (e) {
-    if (e.target.closest("#as-install")) send({ type: "assistant_install" });
+    if (e.target.closest("#as-install")) { send({ type: "assistant_install" }); return; }
+    var choice = e.target.closest("[data-open]");
+    if (choice) {
+      send({ type: "assistant_open", index: Number(choice.getAttribute("data-open")), mode: choice.getAttribute("data-mode") });
+      Array.prototype.forEach.call(choice.parentNode.querySelectorAll("button"), function (b) { b.disabled = true; });
+    }
   });
   asInput.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -1490,9 +1499,14 @@
         html = '<div class="as-info"><h3>Hi!</h3><p>I am Tern Assistant, running IBM Granite 4.2 3B on this PC. ' +
           "Ask me something, or tell me what to open. I am small, so I can be wrong; for fresh facts I search in Silent Tern.</p></div>";
       }
-      a.messages.forEach(function (m) {
+      a.messages.forEach(function (m, i) {
         html += '<div class="as-msg ' + (m.from === "you" ? "you" : "") + '">' + esc(m.text) +
           (m.note ? '<div class="as-note"><span class="ic">\uE727</span>' + esc(m.note) + "</div>" : "") + "</div>";
+        if (m.ask && m.ask.site) {
+          html += '<div class="as-ask"><span>Open ' + esc(m.ask.site) + '?</span>' +
+            '<button class="as-btn plain" data-open="' + i + '" data-mode="tern" type="button">Open in Tern</button>' +
+            '<button class="as-btn plain" data-open="' + i + '" data-mode="silent" type="button">Silent Tern</button></div>';
+        }
       });
       if (a.phase === "busy") html += '<div class="as-msg as-info" id="as-busy">' + esc(a.detail) + "\u2026</div>";
     }
