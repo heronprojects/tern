@@ -692,9 +692,14 @@
   }
 
   #toast { animation: toast-in 140ms ease-out; }
+  #toast.leaving { animation: toast-out 190ms ease-in forwards; }
   @keyframes toast-in {
     from { opacity: 0; transform: translateY(4px); }
     to { opacity: 1; transform: none; }
+  }
+  @keyframes toast-out {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: translateY(4px); }
   }
 
   /* While the window is dragged it fades to the theme colour with the Tern icon in the middle.
@@ -1610,9 +1615,16 @@
 
   function toast(message) {
     toastEl.textContent = String(message || "");
-    toastEl.classList.remove("hidden");
+    toastEl.classList.remove("hidden", "leaving");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.classList.add("hidden"); }, 1800);
+    toastTimer = setTimeout(function () {
+      // Fade out with the same motion as the fade-in, then hide for good.
+      toastEl.classList.add("leaving");
+      toastTimer = setTimeout(function () {
+        toastEl.classList.add("hidden");
+        toastEl.classList.remove("leaving");
+      }, 200);
+    }, 1800);
   }
 
   window.tern = {

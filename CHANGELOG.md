@@ -2,6 +2,11 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.4
+
+- Notifications (like "Vault deleted" or "Copied") now fade out the same way they fade in,
+  instead of disappearing at once.
+
 ## 0.3.3
 
 - Tern Assistant: asking it to open a website now asks you where it should open - pick "Open in
