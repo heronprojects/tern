@@ -582,6 +582,7 @@
   body.finding #assistant { top: calc(var(--tab-h) + var(--nav-h) + var(--find-h)); }
   .as-head { flex: 0 0 38px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--sep); }
   .as-head b { flex: 1; font-weight: 600; font-size: 1.05em; }
+  #as-page.on { color: var(--accent); }
   #as-log { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; user-select: text; cursor: auto; line-height: 1.5; }
   #as-log::-webkit-scrollbar { width: 10px; }
   #as-log::-webkit-scrollbar-thumb { background: var(--sep); border: 3px solid var(--popup); }
@@ -786,6 +787,7 @@
   <div id="assistant" class="hidden">
     <div class="as-head">
       <b>Tern Assistant</b>
+      <button class="findbtn ic" id="as-page" title="Let the assistant read the website you are viewing">&#xE890;</button>
       <button class="findbtn ic" id="as-clear" title="Clear the chat">&#xE74D;</button>
       <button class="findbtn ic" id="as-close" title="Close (Ctrl+Shift+A)">&#xE8BB;</button>
     </div>
@@ -845,6 +847,7 @@
 
   var library = { history: [], bookmarks: [] };
   var assistantPhase = "";
+  var assistantPageAccess = false;
   var drawerOpen = false;
   var selectedIndex = -1;
   var currentItems = [];
@@ -1460,8 +1463,11 @@
   var asInput = $("as-input");
   on("as-close", function () { send({ type: "action", action: "assistant" }); });
   on("as-clear", function () { send({ type: "assistant_clear" }); asInput.focus(); });
+  on("as-page", function () { send({ type: "assistant_page_access", on: !assistantPageAccess }); });
   asLog.addEventListener("click", function (e) {
     if (e.target.closest("#as-install")) { send({ type: "assistant_install" }); return; }
+    if (e.target.closest("#as-allow")) { send({ type: "assistant_consent", allow: true }); return; }
+    if (e.target.closest("#as-deny")) { send({ type: "assistant_consent", allow: false }); return; }
     var choice = e.target.closest("[data-open]");
     if (choice) {
       send({ type: "assistant_open", index: Number(choice.getAttribute("data-open")), mode: choice.getAttribute("data-mode") });
@@ -1485,8 +1491,19 @@
   // Everything the AI says is shown as plain text.
   function updateAssistant(a) {
     assistantPhase = a.phase;
+    assistantPageAccess = !!a.page_access;
+    $("as-page").classList.toggle("on", assistantPageAccess);
+    $("as-page").title = assistantPageAccess
+      ? "The assistant can read the website you are viewing (click to stop)"
+      : "Let the assistant read the website you are viewing";
     var html = "";
-    if (a.phase === "unsupported") {
+    if (a.phase === "consent") {
+      html = '<div class="as-info"><h3>Give Tern Assistant access to the websites you\'re viewing?</h3>' +
+        "<p>When this is on, Tern Assistant can read the text of the page in the tab you are looking at, so you can ask it about that page or how to do something on it. " +
+        "The page stays on this computer, and you can change this any time with the eye button above.</p>" +
+        '<div class="as-ask"><button class="as-btn" id="as-allow" type="button">Yes</button>' +
+        '<button class="as-btn plain" id="as-deny" type="button">No</button></div></div>';
+    } else if (a.phase === "unsupported") {
       html = '<div class="as-info"><h3>You cant run Tern Assistant sadly :(</h3><p>Your PC is missing:</p><ul>' +
         a.reasons.map(function (r) { return "<li>" + esc(r) + "</li>"; }).join("") + "</ul></div>";
     } else if (a.phase === "offer" || a.phase === "error") {

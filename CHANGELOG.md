@@ -2,6 +2,14 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.5
+
+- Tern Assistant can now read the website you are looking at, if you allow it: the first time the
+  panel opens it asks "Give Tern Assistant access to the websites you're viewing?" - Yes or No.
+  Ask it about the page or how to do something on it and it answers from the page text. The text
+  only goes to the local model and is never kept.
+- The eye button in the assistant panel title bar switches website access on or off at any time.
+
 ## 0.3.4
 
 - Notifications (like "Vault deleted" or "Copied") now fade out the same way they fade in,

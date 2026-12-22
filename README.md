@@ -44,10 +44,15 @@ Tern Assistant is a small language model that runs **entirely on your computer**
 - **Your messages never leave the PC.** There is no cloud, no API key and no account.
 - **Nothing is saved.** The chat lives only in memory while the panel is open. Closing Tern
   forgets it, and closing the panel shuts the AI process down completely.
-- The model cannot see websites, files, history, passwords or settings, and it cannot run
-  programs. Its answer is forced into a fixed form with four actions: answer, open a website,
-  search, or open a browser page. Tern checks every action again, so the worst a confused model
-  can do is say something silly or open a public website in Silent Tern.
+- The model cannot see your files, history, passwords or settings, and it cannot run programs.
+  The first time you open the panel it asks **"Give Tern Assistant access to the websites you're
+  viewing?"** - say Yes and it can read the page in your current tab, so you can ask about that
+  page or how to do something on it (the text only goes to the local model and is never kept).
+  The eye button in the panel turns that on or off at any time.
+- Its answer is forced into a fixed form with four actions: answer, open a website, search, or
+  open a browser page. Tern checks every action again, so the worst a confused model can do is
+  say something silly or offer a public website - and it never opens anything until you pick
+  "Open in Tern" or "Silent Tern".
 - It answers questions itself (facts, maths, explanations), and when it needs something current
   it tells you what it knows and opens a live search in Silent Tern in the background.
 

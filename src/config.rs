@@ -68,6 +68,10 @@ pub struct Settings {
     pub compact_mode: bool,
     pub block_trackers: bool,
     pub keybindings: BTreeMap<String, String>,
+    /// Tern Assistant may read the text of the website in the active tab.
+    pub assistant_page_access: bool,
+    /// The assistant already asked "Give Tern Assistant access to the websites you're viewing?".
+    pub assistant_asked: bool,
 }
 
 impl Default for Settings {
@@ -85,6 +89,8 @@ impl Default for Settings {
             compact_mode: false,
             block_trackers: true,
             keybindings: default_keybindings(),
+            assistant_page_access: false,
+            assistant_asked: false,
         }
     }
 }

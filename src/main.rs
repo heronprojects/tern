@@ -367,6 +367,17 @@ const CONTENT_INIT_SCRIPT: &str = r##"
 })();
 "##;
 
+/// Reads the visible text of the page for the assistant (only when the user allowed it): plain
+/// text with the title and address, cut to what the local model can take. Nothing is kept.
+const PAGE_TEXT_JS: &str = r##"(function () {
+  try {
+    var text = document.body ? document.body.innerText : "";
+    if (!text && document.documentElement) text = document.documentElement.innerText || "";
+    text = String(text || "").replace(/\s+/g, " ").trim().slice(0, 2600);
+    return JSON.stringify({ title: document.title || "", url: location.href || "", text: text });
+  } catch (_) { return ""; }
+})()"##;
+
 #[derive(Debug)]
 enum UserEvent {
     /// `trusted` is true for the window chrome and tern:// pages, false for websites.
@@ -382,6 +393,8 @@ enum UserEvent {
     OpenUrl { url: String, quiet: bool },
     Tor(TorStatus),
     Assistant(assistant::Event),
+    /// The page text for a question was read from the active tab.
+    AssistantPage { question: String, result: String },
     /// The updater asked GitHub what the newest version is.
     UpdateChecked(Result<Option<update::Release>, String>),
     UpdateProgress(u64, u64),
@@ -807,11 +820,16 @@ impl App {
         }
         self.leave_fullscreen();
         self.assistant.open = !self.assistant.open;
+        let asked = self.settings.assistant_asked;
         let panel = &mut self.assistant;
         // The computer is checked every time, before anything is downloaded or started.
         if panel.open && !matches!(panel.phase, "download" | "busy") {
             panel.reasons = assistant::missing_specs();
-            panel.phase = if !panel.reasons.is_empty() {
+            // The first time the panel opens it asks about reading the website you view,
+            // before anything else happens.
+            panel.phase = if !asked {
+                "consent"
+            } else if !panel.reasons.is_empty() {
                 "unsupported"
             } else if assistant::installed() {
                 "ready"
@@ -846,7 +864,7 @@ impl App {
     }
 
     fn ask_assistant(&mut self, request: assistant::Request) {
-        if self.silent.is_some() || matches!(self.assistant.phase, "unsupported" | "busy" | "download") {
+        if self.silent.is_some() || matches!(self.assistant.phase, "unsupported" | "busy" | "download" | "consent") {
             return;
         }
         // Checked again here, whatever the panel shows.
@@ -855,11 +873,11 @@ impl App {
         }
         match &request {
             assistant::Request::Install => self.assistant.phase = "download",
-            assistant::Request::Ask(text) => {
+            assistant::Request::Ask { question, .. } => {
                 if !assistant::installed() {
                     return;
                 }
-                self.assistant.messages.push(json!({ "from": "you", "text": text }));
+                self.assistant.messages.push(json!({ "from": "you", "text": question }));
                 self.assistant.phase = "busy";
                 self.assistant.detail = "Thinking".into();
             }
@@ -870,6 +888,33 @@ impl App {
         }
         self.assistant.progress = 0;
         self.assistant.dirty.set(true);
+        // With website access allowed, the text of the page in the active tab is read first
+        // (only local, and never kept). The answer waits for it.
+        if let assistant::Request::Ask { question, .. } = &request {
+            if self.settings.assistant_page_access {
+                let reading = match self.readable_page_view() {
+                    Some(view) => {
+                        let proxy = self.proxy.clone();
+                        let question = question.clone();
+                        view.evaluate_script_with_callback(PAGE_TEXT_JS, move |result| {
+                            let _ = proxy.send_event(UserEvent::AssistantPage {
+                                question: question.clone(),
+                                result,
+                            });
+                        })
+                        .is_ok()
+                    }
+                    None => false,
+                };
+                if reading {
+                    self.assistant.detail = "Reading the page".into();
+                    self.assistant.dirty.set(true);
+                    self.push_state();
+                    return;
+                }
+            }
+        }
+        self.push_state();
         let proxy = self.proxy.clone();
         let worker = self.assistant.worker.get_or_insert_with(|| {
             assistant::spawn(move |event| {
@@ -877,6 +922,68 @@ impl App {
             })
         });
         worker.send(request);
+    }
+
+    /// The view of the website in the active tab, if the assistant may read it.
+    fn readable_page_view(&self) -> Option<&WebView> {
+        if self.silent.is_some() {
+            return None;
+        }
+        let tab = self.tabs.get(self.active_index()?)?;
+        let web = tab.url.starts_with("https://") || tab.url.starts_with("http://");
+        web.then_some(tab.view.as_ref()).flatten()
+    }
+
+    /// The page text arrived: send the question to the AI together with it.
+    fn on_assistant_page(&mut self, question: String, result: String) {
+        if !self.assistant.open || self.silent.is_some() {
+            return;
+        }
+        let page = assistant::Page::from_json(&result);
+        let proxy = self.proxy.clone();
+        let worker = self.assistant.worker.get_or_insert_with(|| {
+            assistant::spawn(move |event| {
+                let _ = proxy.send_event(UserEvent::Assistant(event));
+            })
+        });
+        worker.send(assistant::Request::Ask { question, page });
+    }
+
+    /// The user answered "Give Tern Assistant access to the websites you're viewing?".
+    fn on_assistant_consent(&mut self, allow: bool) {
+        if self.silent.is_some() {
+            return;
+        }
+        self.settings.assistant_asked = true;
+        self.settings.assistant_page_access = allow;
+        config::save_settings(&self.config_dir, &self.settings);
+        if self.assistant.open && !matches!(self.assistant.phase, "download" | "busy") {
+            self.assistant.reasons = assistant::missing_specs();
+            self.assistant.phase = if !self.assistant.reasons.is_empty() {
+                "unsupported"
+            } else if assistant::installed() {
+                "ready"
+            } else {
+                "offer"
+            };
+        }
+        self.assistant.dirty.set(true);
+        self.push_state();
+        if self.assistant.open && self.assistant.phase == "ready" {
+            self.ask_assistant(assistant::Request::Warm);
+        }
+    }
+
+    /// The eye button in the panel switches page reading on or off at any time.
+    fn set_assistant_page_access(&mut self, on: bool) {
+        if self.silent.is_some() {
+            return;
+        }
+        self.settings.assistant_asked = true;
+        self.settings.assistant_page_access = on;
+        config::save_settings(&self.config_dir, &self.settings);
+        self.assistant.dirty.set(true);
+        self.push_state();
     }
 
     fn on_assistant(&mut self, event: assistant::Event) {
@@ -1291,6 +1398,7 @@ impl App {
                 "progress": panel.progress,
                 "reasons": panel.reasons,
                 "messages": panel.messages,
+                "page_access": self.settings.assistant_page_access,
             });
             js.push_str(&format!("tern.updateAssistant({data});"));
         }
@@ -2762,6 +2870,9 @@ impl App {
                 return;
             }
         };
+        // The assistant panel owns these two, not the settings page.
+        new_settings.assistant_page_access = self.settings.assistant_page_access;
+        new_settings.assistant_asked = self.settings.assistant_asked;
         new_settings.sanitize();
         let old_dark = self.dark;
         let old = self.settings.clone();
@@ -2911,6 +3022,8 @@ impl App {
                     | "assistant"
                     | "assistant_install"
                     | "assistant_clear"
+                    | "assistant_consent"
+                    | "assistant_page_access"
                     | "password_create"
                     | "password_unlock"
                     | "password_lock"
@@ -2959,9 +3072,24 @@ impl App {
                     self.on_assistant_open(index, mode);
                 }
             }
+            "assistant_consent" => {
+                if trusted && tab_id.is_none() {
+                    let allow = value.get("allow").and_then(Value::as_bool).unwrap_or(false);
+                    self.on_assistant_consent(allow);
+                }
+            }
+            "assistant_page_access" => {
+                if trusted && tab_id.is_none() {
+                    let on = value.get("on").and_then(Value::as_bool).unwrap_or(false);
+                    self.set_assistant_page_access(on);
+                }
+            }
             "assistant" => {
                 if let Some(text) = value.get("text").and_then(Value::as_str).filter(|_| tab_id.is_none()) {
-                    self.ask_assistant(assistant::Request::Ask(text.chars().take(1000).collect()));
+                    self.ask_assistant(assistant::Request::Ask {
+                        question: text.chars().take(1000).collect(),
+                        page: None,
+                    });
                 }
             }
             "assistant_install" if tab_id.is_none() => self.ask_assistant(assistant::Request::Install),
@@ -3508,6 +3636,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Tor(status) => self.on_tor(status),
             UserEvent::Assistant(event) => self.on_assistant(event),
+            UserEvent::AssistantPage { question, result } => self.on_assistant_page(question, result),
             UserEvent::UpdateChecked(result) => self.on_update_checked(result),
             UserEvent::UpdateProgress(done, total) => {
                 self.update.progress = done;
