@@ -1,17 +1,18 @@
 //! Keeps the native window frame (resize borders, shadow, snapping) and only removes its title bar.
 //! winit's undecorated windows have no frame at all, and the page views would cover every edge.
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WAIT_TIMEOUT, WPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, WAIT_TIMEOUT, WPARAM};
 use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, SetCurrentProcessExplicitAppUserModelID, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, DefWindowProcW, GetWindowLongPtrW, IsZoomed, MessageBoxW, SetWindowPos, ShowWindow,
-    GWL_STYLE, MB_ICONERROR, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWMINNOACTIVE, WA_ACTIVE, WM_ACTIVATE, WM_NCCALCSIZE,
-    WS_THICKFRAME,
+    AllowSetForegroundWindow, DefWindowProcW, GetCursorPos, GetWindowLongPtrW, IsZoomed, MessageBoxW, SendMessageW,
+    SetWindowPos, GWL_STYLE, HTCAPTION, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+    HTTOPRIGHT, MB_ICONERROR, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WA_ACTIVE, WM_ACTIVATE, WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WS_THICKFRAME,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -77,10 +78,42 @@ pub fn allow_foreground(pid: u32) {
     unsafe { AllowSetForegroundWindow(pid) };
 }
 
-/// Shows the window as a taskbar button only, without covering anything or taking the focus.
-pub fn show_minimized(window: &Window) {
-    if let Some(hwnd) = hwnd(window) {
-        unsafe { ShowWindow(hwnd, SW_SHOWMINNOACTIVE) };
+/// True while the left mouse button is held down.
+pub fn mouse_down() -> bool {
+    unsafe { (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 }
+}
+
+/// The Windows border hit code for a resize edge ("nw", "ne", "w", "e", "s", "sw", "se", else north).
+pub fn border_hit(edge: &str) -> usize {
+    (match edge {
+        "nw" => HTTOPLEFT,
+        "ne" => HTTOPRIGHT,
+        "w" => HTLEFT,
+        "e" => HTRIGHT,
+        "s" => HTBOTTOM,
+        "sw" => HTBOTTOMLEFT,
+        "se" => HTBOTTOMRIGHT,
+        _ => HTTOP,
+    }) as usize
+}
+
+/// Moves the window with the mouse until the button is released, or resizes it when `border` is
+/// a border hit code. Sends WM_NCLBUTTONDOWN straight to Windows, which runs its own move or
+/// resize loop. winit's `drag_window` / `drag_resize_window` are not used: they keep a one-shot
+/// "dragging" flag that only clears when such a loop ends, so one laggy click whose button was
+/// already released leaves the window impossible to drag for the rest of the run. The check
+/// below also stops a late "drag" message from moving the window after the button is gone.
+pub fn drag_or_resize(window: &Window, border: Option<usize>) {
+    let Some(hwnd) = hwnd(window) else { return };
+    if !mouse_down() {
+        return;
+    }
+    unsafe {
+        let mut point = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut point);
+        let lparam = (((point.y as u16 as usize) << 16) | (point.x as u16 as usize)) as LPARAM;
+        let hit = border.unwrap_or(HTCAPTION as usize) as WPARAM;
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, hit, lparam);
     }
 }
 

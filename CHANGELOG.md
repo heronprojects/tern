@@ -2,6 +2,15 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.2
+
+- Fixed: after a laggy click the window could stop being draggable (and resizable) until Tern was
+  restarted. Dragging now goes straight to Windows without a one-shot flag that could get stuck,
+  and a drag request that arrives after the mouse button is already released is ignored.
+- The drag veil stays on while the window is actually being dragged and fades out on release.
+- Tern Assistant searches no longer show Silent Tern at all: the search runs in a completely
+  hidden Silent Tern (no window, no taskbar button). Opening Silent Tern yourself still shows it.
+
 ## 0.3.1
 
 - Fixed: the Updates page (tern://update) showed an empty box while there was no new version.

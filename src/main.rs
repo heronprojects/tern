@@ -31,7 +31,7 @@ use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::platform::windows::WindowAttributesExtWindows;
-use winit::window::{Fullscreen, Icon, ResizeDirection, Theme as WinitTheme, Window, WindowId};
+use winit::window::{Fullscreen, Icon, Theme as WinitTheme, Window, WindowId};
 use wry::dpi::{LogicalPosition, LogicalSize as WryLogicalSize};
 use wry::{
     MemoryUsageLevel, NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
@@ -3048,20 +3048,21 @@ impl App {
                 let win_action = value.get("action").and_then(Value::as_str).unwrap_or("");
                 match win_action {
                     "drag" => {
-                        if let Some(window) = &self.window {
-                            self.drag_veil(true);
-                            let _ = window.drag_window();
-                            self.drag_veil(false);
+                        // A lag can deliver this after the button was already let go; then a
+                        // move loop must not start. The veil stays on for the whole drag because
+                        // the call returns when the button is released.
+                        if window_frame::mouse_down() {
+                            if let Some(window) = &self.window {
+                                self.drag_veil(true);
+                                window_frame::drag_or_resize(window, None);
+                                self.drag_veil(false);
+                            }
                         }
                     }
                     "resize" => {
-                        let direction = match value.get("edge").and_then(Value::as_str) {
-                            Some("nw") => ResizeDirection::NorthWest,
-                            Some("ne") => ResizeDirection::NorthEast,
-                            _ => ResizeDirection::North,
-                        };
                         if let Some(window) = &self.window {
-                            let _ = window.drag_resize_window(direction);
+                            let hit = window_frame::border_hit(value.get("edge").and_then(Value::as_str).unwrap_or(""));
+                            window_frame::drag_or_resize(window, Some(hit));
                         }
                     }
                     "minimize" => {
@@ -3246,14 +3247,13 @@ impl App {
     fn show_window(&mut self) {
         if let Some(window) = self.window.as_ref().filter(|_| !self.shown) {
             self.shown = true;
-            if self.silent_quiet {
-                // A Silent Tern started for an assistant search: a taskbar button, nothing more.
-                window_frame::show_minimized(window);
-            } else {
+            if !self.silent_quiet {
                 window.set_visible(true);
                 self.apply_bounds();
                 self.focus_content();
             }
+            // A Silent Tern started for an assistant search stays completely hidden: no window,
+            // no taskbar button. Opening Silent Tern yourself later shows it (see OpenUrl).
         }
     }
 }
@@ -3450,6 +3450,8 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if !quiet {
                     if let Some(window) = &self.window {
+                        // A Silent Tern started hidden for an assistant search shows up now.
+                        window.set_visible(true);
                         window.set_minimized(false);
                         window.focus_window();
                     }
