@@ -317,12 +317,10 @@ const CONTENT_INIT_SCRIPT: &str = r##"
       if (icon && img.getAttribute("src") !== icon) img.setAttribute("src", icon);
       clearTimeout(ternVeilTimer);
       if (on) {
+        // Shown at once, no fade-in: the page veil and the chrome veil fade in over different
+        // colours, which flashed a slightly different shade at the edges for a moment.
         ternVeil.style.transition = "none";
         ternVeil.style.display = "flex";
-        ternVeil.style.opacity = "0";
-        img.style.transform = "scale(0.92)";
-        void ternVeil.offsetWidth;
-        ternVeil.style.transition = "opacity 180ms ease";
         ternVeil.style.opacity = "1";
         img.style.transform = "scale(1)";
       } else {
@@ -357,6 +355,46 @@ const CONTENT_INIT_SCRIPT: &str = r##"
   if (!document.documentElement) {
     document.addEventListener("DOMContentLoaded", function () { window.__ternBars(window.__ternShowBars); });
   }
+
+  // CAPTCHA helper (Settings -> Auto-tick CAPTCHA boxes): in the frames of Cloudflare Turnstile,
+  // Google reCAPTCHA and hCaptcha, click the "I am human" box when it appears. It cannot solve
+  // picture puzzles; it only ticks the box.
+  window.__ternCaptcha = __CAPTCHA__;
+  (function () {
+    var host = "", path = "";
+    try { host = String(location.hostname || ""); path = String(location.pathname || ""); } catch (_) { return; }
+    var kind = "";
+    if (host === "challenges.cloudflare.com") kind = "turnstile";
+    else if ((host === "www.google.com" || host === "www.recaptcha.net" || host === "recaptcha.net") && path.indexOf("recaptcha") >= 0) kind = "recaptcha";
+    else if (host.indexOf("hcaptcha.com") >= 0) kind = "hcaptcha";
+    if (!kind) return;
+    var tries = 0;
+    function deepFind(selector, root) {
+      var found = root.querySelector ? root.querySelector(selector) : null;
+      if (found) return found;
+      var all = root.querySelectorAll ? root.querySelectorAll("*") : [];
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) { found = deepFind(selector, all[i].shadowRoot); if (found) return found; }
+      }
+      return null;
+    }
+    function tick() {
+      if (window.__ternCaptcha === false || tries >= 6) return;
+      try {
+        var box = null;
+        if (kind === "recaptcha") box = deepFind("#recaptcha-anchor", document);
+        else box = deepFind('input[type="checkbox"]', document) || deepFind('[role="checkbox"]', document);
+        if (!box) return;
+        if (box.checked || (box.getAttribute && box.getAttribute("aria-checked") === "true")) return;
+        tries++;
+        if (box.click) box.click();
+        else if (box.parentElement) box.parentElement.click();
+      } catch (_) {}
+    }
+    setTimeout(tick, 500);
+    var captchaTimer = setInterval(tick, 900);
+    setTimeout(function () { clearInterval(captchaTimer); }, 60000);
+  })();
 
   // While pages slide, scrollbars are hidden; the gutter stays reserved so nothing reflows.
   window.__ternSlide = function (on) {
@@ -426,6 +464,17 @@ const CONTENT_INIT_SCRIPT: &str = r##"
 })();
 "##;
 
+/// Headless / MCP: the page as JSON — address, title and visible text (a bigger slice than the
+/// assistant's page text, since an agent asked for the whole page).
+const HEADLESS_TEXT_JS: &str = r##"(function () {
+  try {
+    var text = document.body ? document.body.innerText : "";
+    if (!text && document.documentElement) text = document.documentElement.innerText || "";
+    text = String(text || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 24000);
+    return JSON.stringify({ url: location.href || "", title: document.title || "", text: text });
+  } catch (_) { return ""; }
+})()"##;
+
 /// Turns the scrollbars of a sliding page off and back on (see `__ternSlide` in the content script).
 const SLIDE_BARS_HIDE: &str = "window.__ternSlide && window.__ternSlide(true);";
 const SLIDE_BARS_SHOW: &str = "window.__ternSlide && window.__ternSlide(false);";
@@ -462,9 +511,31 @@ enum UserEvent {
     UpdateChecked(Result<Option<update::Release>, String>),
     UpdateProgress(u64, u64),
     UpdateDownloaded(Result<PathBuf, String>),
+    /// `--headless` / `--mcp`: the loaded page's text, as JSON.
+    HeadlessPage(String),
+    /// `--mcp`: one JSON-RPC line from stdin, and the end of stdin.
+    McpLine(String),
+    McpEnd,
     Toast(&'static str),
     /// Login cookies are kept, Tern can end now.
     Quit,
+}
+
+/// `--headless <url>` / `--mcp`: a hidden window loads one page and hands back its text, then
+/// ends (`--headless`) or answers the pending JSON-RPC call (`--mcp`). It runs in its own
+/// throwaway profile, never the user's.
+struct Headless {
+    /// CLI: print JSON instead of readable text.
+    json: bool,
+    /// MCP: the id of the call this page load answers (None = a CLI run).
+    mcp_id: Option<Value>,
+    url: String,
+    tab: Option<u64>,
+    started: Instant,
+    /// The text was already asked for when the load finished.
+    asked: bool,
+    /// Re-reads so far, when a finished event turned out to belong to a blank/early document.
+    tries: u8,
 }
 
 /// State of the tern://update page. Nothing is kept on disk except the downloaded update.
@@ -627,15 +698,38 @@ struct App {
     /// True while a quiet check started by Tern itself is running.
     update_auto: bool,
     update_auto_done: Cell<bool>,
+    /// CLI / MCP mode: the hidden window and the page it is reading right now.
+    headless: Option<Headless>,
+    /// MCP mode: answer JSON-RPC lines from stdin.
+    mcp: bool,
+    /// MCP: stdin ended; end once the pending fetch (if any) has answered.
+    mcp_closing: bool,
+    /// The throwaway profile directory of a CLI / MCP run.
+    cli_dir: Option<PathBuf>,
 }
 
 impl App {
     /// `silent` is the throwaway profile folder of a Silent Tern, its first address, and whether
     /// it starts as a taskbar button without taking the focus.
-    fn new(proxy: EventLoopProxy<UserEvent>, silent: Option<(&Path, String, bool)>) -> Self {
-        let config_dir = config::config_dir();
+    fn new(
+        proxy: EventLoopProxy<UserEvent>,
+        silent: Option<(&Path, String, bool)>,
+        headless: Option<Headless>,
+        mcp: bool,
+    ) -> Self {
+        // `--headless` and `--mcp` never touch the user's profile or settings: a throwaway
+        // directory in %TEMP% holds everything for the length of the run.
+        let cli_dir = headless
+            .is_some()
+            .then(|| std::env::temp_dir().join(format!("tern-cli-{}-{:x}", std::process::id(), tools::random_u64())))
+            .or_else(|| mcp.then(|| std::env::temp_dir().join(format!("tern-cli-{}-{:x}", std::process::id(), tools::random_u64()))));
+        let config_dir = cli_dir.clone().unwrap_or_else(config::config_dir);
         let _ = std::fs::create_dir_all(&config_dir);
-        let mut settings = config::load_settings(&config_dir);
+        let mut settings = if cli_dir.is_some() {
+            Settings::default()
+        } else {
+            config::load_settings(&config_dir)
+        };
         let (mut history, mut bookmarks) = (Vec::new(), Vec::new());
         let profile = match &silent {
             Some((dir, _, _)) => {
@@ -650,8 +744,10 @@ impl App {
                 dir.join("webview2")
             }
             None => {
-                history = config::load_history(&config_dir);
-                bookmarks = config::load_bookmarks(&config_dir);
+                if cli_dir.is_none() {
+                    history = config::load_history(&config_dir);
+                    bookmarks = config::load_bookmarks(&config_dir);
+                }
                 config_dir.join("webview2")
             }
         };
@@ -693,7 +789,14 @@ impl App {
             next_id += 1;
             active_id = id;
             let url = silent.as_ref().map_or(String::new(), |(_, url, _)| url.clone());
-            let url = if url.is_empty() { START_URL.to_string() } else { url };
+            // A CLI / MCP run starts blank: no start page to load or race with.
+            let url = if cli_dir.is_some() {
+                "about:blank".to_string()
+            } else if url.is_empty() {
+                START_URL.to_string()
+            } else {
+                url
+            };
             let title = initial_title(&url);
             tabs.push(Tab::new(id, url, title, false));
         }
@@ -754,6 +857,10 @@ impl App {
             },
             update_auto: false,
             update_auto_done: Cell::new(false),
+            headless,
+            mcp,
+            mcp_closing: false,
+            cli_dir,
             assistant: AssistantPanel {
                 open: false,
                 worker: None,
@@ -1351,6 +1458,7 @@ impl App {
             .replace("__KEYMAP__", &keymap)
             .replace("__BLOCK__", if self.settings.block_trackers { "true" } else { "false" })
         .replace("__SHOWBARS__", if self.settings.show_scrollbars { "true" } else { "false" })
+        .replace("__CAPTCHA__", if self.settings.captcha_helper { "true" } else { "false" })
     }
 
     /// Websites without a background of their own expect white, whatever the browser theme is.
@@ -1921,6 +2029,160 @@ impl App {
         // A page that was sliding away because its tab closed is gone for good now.
         self.leaving_tab.borrow_mut().take();
         self.apply_clip();
+    }
+
+    /// Sets up `--headless` (load the URL at once) or `--mcp` (read JSON-RPC lines from stdin).
+    fn start_cli(&mut self) {
+        if self.mcp {
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                let stdin = std::io::stdin();
+                for line in stdin.lock().lines() {
+                    let Ok(line) = line else { break };
+                    if proxy.send_event(UserEvent::McpLine(line)).is_err() {
+                        return;
+                    }
+                }
+                let _ = proxy.send_event(UserEvent::McpEnd);
+            });
+            return;
+        }
+        let Some(url) = self.headless.as_ref().map(|job| job.url.clone()) else {
+            return;
+        };
+        self.navigate_tab_input(0, &url);
+        if let Some(job) = self.headless.as_mut() {
+            job.tab = self.tabs.first().map(|tab| tab.id);
+        }
+    }
+
+    /// The hidden page's text arrived: print it (`--headless`) or answer the MCP call.
+    fn on_headless_page(&mut self, result: String, event_loop: &ActiveEventLoop) {
+        let Some(mut job) = self.headless.take() else { return };
+        let mut page: Value = serde_json::from_str(&result).unwrap_or(Value::Null);
+        // wry hands back a JS string result JSON-encoded, so the object arrives as a string.
+        if let Some(inner) = page.as_str() {
+            page = serde_json::from_str(inner).unwrap_or(Value::Null);
+        }
+        let read_url = page["url"].as_str().unwrap_or("").to_string();
+        let title = page["title"].as_str().unwrap_or("").to_string();
+        let text = page["text"].as_str().unwrap_or("").to_string();
+        // The finished event of the previous blank document, or of a navigation that has
+        // committed but not been parsed yet, can arrive first. Arm again and let the next
+        // finished event read the real page (a few retries, then take what there is).
+        if (read_url.is_empty() || read_url == "about:blank" || (title.is_empty() && text.is_empty())) && job.tries < 5 {
+            job.tries += 1;
+            job.asked = false;
+            self.headless = Some(job);
+            return;
+        }
+        let url = page["url"].as_str().unwrap_or(&job.url).to_string();
+        if let Some(id) = job.mcp_id {
+            let answer = if title.is_empty() && text.is_empty() {
+                format!("{url}\n\nThe page is empty or could not be read.")
+            } else {
+                format!("{title}\n{url}\n\n{text}")
+            };
+            self.mcp_result(&id, json!({ "content": [ { "type": "text", "text": answer } ] }));
+            if self.mcp_closing {
+                event_loop.exit();
+            }
+            return;
+        }
+        if job.json {
+            write_cli_output(&json!({ "url": url, "title": title, "text": text }).to_string());
+        } else if title.is_empty() && text.is_empty() {
+            write_cli_output(&url);
+        } else {
+            write_cli_output(&format!("{title}\n{url}\n\n{text}"));
+        }
+        event_loop.exit();
+    }
+
+    fn mcp_write(&self, message: &Value) {
+        write_cli_output(&message.to_string());
+    }
+
+    fn mcp_result(&self, id: &Value, result: Value) {
+        self.mcp_write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+    }
+
+    fn mcp_error(&self, id: &Value, code: i64, message: &str) {
+        self.mcp_write(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }));
+    }
+
+    /// One JSON-RPC line from stdin: the small MCP server an agent launches with `tern --mcp`.
+    fn on_mcp_line(&mut self, line: &str) {
+        if !self.mcp {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            return;
+        };
+        let method = value["method"].as_str().unwrap_or("");
+        // Notifications (no id) need no answer.
+        let Some(id) = value.get("id").cloned() else {
+            return;
+        };
+        match method {
+            "initialize" => self.mcp_result(
+                &id,
+                json!({
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "tern", "version": update::current() }
+                }),
+            ),
+            "ping" => self.mcp_result(&id, json!({})),
+            "tools/list" => self.mcp_result(
+                &id,
+                json!({ "tools": [ {
+                    "name": "fetch_page",
+                    "description": "Opens a web page in the Tern browser engine (hidden window, separate throwaway profile, nothing kept) and returns its title, address and visible text.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": { "url": { "type": "string", "description": "http or https address" } },
+                        "required": ["url"]
+                    }
+                } ] }),
+            ),
+            "tools/call" => self.on_mcp_call(&id, &value["params"]),
+            _ => self.mcp_error(&id, -32601, "Method not found."),
+        }
+    }
+
+    fn on_mcp_call(&mut self, id: &Value, params: &Value) {
+        if params["name"].as_str() != Some("fetch_page") {
+            self.mcp_error(id, -32602, "Unknown tool.");
+            return;
+        }
+        if self.headless.is_some() {
+            self.mcp_error(id, -32000, "Another page is still loading.");
+            return;
+        }
+        let Some(mut url) = params["arguments"]["url"].as_str().map(|text| text.trim().to_string()) else {
+            self.mcp_error(id, -32602, "The url argument is missing.");
+            return;
+        };
+        if url.is_empty() || url.len() > 2000 {
+            self.mcp_error(id, -32602, "The url is not valid.");
+            return;
+        }
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            url = format!("https://{url}");
+        }
+        let tab = self.tabs.first().map(|tab| tab.id);
+        self.headless = Some(Headless {
+            json: false,
+            mcp_id: Some(id.clone()),
+            url: url.clone(),
+            tab,
+            started: Instant::now(),
+            asked: false,
+            tries: 0,
+        });
+        self.navigate_tab_input(0, &url);
     }
 
     /// The user picked where a website the assistant suggested should open: a normal tab or
@@ -2999,8 +3261,9 @@ impl App {
         self.update_keymap();
         self.pages_dirty.set(true);
         let bars = if self.settings.show_scrollbars { "true" } else { "false" };
+        let captcha = if self.settings.captcha_helper { "true" } else { "false" };
         let update_js = format!(
-            "window.__ternSetKeymap && window.__ternSetKeymap({keymap_json}); window.__ternSetBlocking && window.__ternSetBlocking({block}); window.__ternBars && window.__ternBars({bars});"
+            "window.__ternSetKeymap && window.__ternSetKeymap({keymap_json}); window.__ternSetBlocking && window.__ternSetBlocking({block}); window.__ternBars && window.__ternBars({bars}); window.__ternCaptcha = {captcha};"
         );
         for tab in &self.tabs {
             if let Some(view) = &tab.view {
@@ -3493,6 +3756,23 @@ impl App {
                 );
                 let _ = view.evaluate_script(&bars);
             }
+            // `--headless` / `--mcp`: the page is loaded, read its text now. Blank and internal
+            // pages are skipped (they are not what was asked for).
+            let web_page = {
+                let url = self.tabs[idx].url.as_str();
+                !url.is_empty() && url != "about:blank" && !is_internal_url(url)
+            };
+            if web_page && self.headless.as_ref().is_some_and(|job| job.tab == Some(tab_id) && !job.asked) {
+                if let Some(job) = self.headless.as_mut() {
+                    job.asked = true;
+                }
+                if let Some(view) = self.tabs[idx].view.as_ref() {
+                    let proxy = self.proxy.clone();
+                    let _ = view.evaluate_script_with_callback(HEADLESS_TEXT_JS, move |result| {
+                        let _ = proxy.send_event(UserEvent::HeadlessPage(result));
+                    });
+                }
+            }
         }
         self.push_state();
     }
@@ -3542,7 +3822,7 @@ impl App {
     fn show_window(&mut self) {
         if let Some(window) = self.window.as_ref().filter(|_| !self.shown) {
             self.shown = true;
-            if !self.silent_quiet {
+            if !self.silent_quiet && self.headless.is_none() && !self.mcp {
                 window.set_visible(true);
                 self.apply_bounds();
                 self.focus_content();
@@ -3755,6 +4035,16 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Tor(status) => self.on_tor(status),
             UserEvent::Assistant(event) => self.on_assistant(event),
             UserEvent::AssistantPage { question, result } => self.on_assistant_page(question, result),
+            UserEvent::HeadlessPage(result) => self.on_headless_page(result, event_loop),
+            UserEvent::McpLine(line) => self.on_mcp_line(&line),
+            UserEvent::McpEnd => {
+                if self.headless.is_none() {
+                    event_loop.exit();
+                } else {
+                    // Let the pending fetch answer first.
+                    self.mcp_closing = true;
+                }
+            }
             UserEvent::UpdateChecked(result) => self.on_update_checked(result),
             UserEvent::UpdateProgress(done, total) => {
                 self.update.progress = done;
@@ -3788,6 +4078,28 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // Next frame of a running page slide, if there is one.
         let slide_at = self.tick_slide();
+        // A hidden CLI / MCP page load that never finishes must not hang an agent.
+        if let Some((mcp_id, slow)) = self
+            .headless
+            .as_ref()
+            .map(|job| (job.mcp_id.clone(), job.started.elapsed() > Duration::from_secs(25)))
+        {
+            if slow {
+                self.headless = None;
+                match mcp_id {
+                    Some(id) => {
+                        self.mcp_error(&id, -32000, "The page took too long to load.");
+                        if self.mcp_closing {
+                            event_loop.exit();
+                        }
+                    }
+                    None => {
+                        eprintln!("tern: the page took too long to load");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         // One quiet update check a few seconds after start (never in Silent Tern).
         if !self.update_auto_done.get() && self.shown && self.silent.is_none() && self.started.elapsed() > Duration::from_secs(8) {
             self.update_auto_done.set(true);
@@ -3868,6 +4180,41 @@ fn main() {
         apply_update(&target, pid);
         return;
     }
+    // For agents: `--headless [--json] <url>` loads one page in a hidden window and prints its
+    // text; `--mcp` is a small MCP server on stdin/stdout (tool: fetch_page).
+    if first == "--headless" {
+        let mut json = false;
+        let mut url = String::new();
+        for arg in args.by_ref() {
+            if arg == "--json" {
+                json = true;
+            } else if url.is_empty() {
+                url = arg;
+            }
+        }
+        if url.is_empty() {
+            write_cli_output("usage: tern --headless [--json] <url>");
+            std::process::exit(2);
+        }
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            url = format!("https://{url}");
+        }
+        let job = Headless {
+            json,
+            mcp_id: None,
+            url: url.clone(),
+            tab: None,
+            started: Instant::now(),
+            asked: false,
+            tries: 0,
+        };
+        run(None, Some(job), false);
+        return;
+    }
+    if first == "--mcp" {
+        run(None, None, true);
+        return;
+    }
     let silent = (first == "--silent").then(|| {
         window_frame::use_own_taskbar_button("Tern.Silent");
         let name = format!("{SILENT_PREFIX}{}-{:x}", std::process::id(), tools::random_u64());
@@ -3881,7 +4228,7 @@ fn main() {
         (std::env::temp_dir().join(name), url, quiet)
     });
     std::thread::spawn(remove_old_silent_profiles);
-    run(silent.as_ref().map(|(dir, url, quiet)| (dir.as_path(), url.clone(), *quiet)));
+    run(silent.as_ref().map(|(dir, url, quiet)| (dir.as_path(), url.clone(), *quiet)), None, false);
     if let Some((dir, _, _)) = silent {
         // The browser engine needs a moment to let go of its files.
         for _ in 0..60 {
@@ -3893,7 +4240,28 @@ fn main() {
     }
 }
 
-fn run(silent: Option<(&Path, String, bool)>) {
+/// Writes one line of CLI / MCP output to stdout. A GUI-subsystem Tern started from a console
+/// can have no usable stdout handle, so it then attaches to the parent console and writes there.
+fn write_cli_output(text: &str) {
+    use std::io::Write;
+    use windows_sys::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    let usable = handle != 0 && handle != -1;
+    if usable {
+        let stdout = std::io::stdout();
+        let mut lock = stdout.lock();
+        let _ = writeln!(lock, "{text}");
+        let _ = lock.flush();
+        return;
+    }
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    if let Ok(mut out) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+        let _ = out.write_all(text.as_bytes());
+        let _ = out.write_all(b"\r\n");
+    }
+}
+
+fn run(silent: Option<(&Path, String, bool)>, headless: Option<Headless>, mcp: bool) {
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
         Err(err) => {
@@ -3903,8 +4271,18 @@ fn run(silent: Option<(&Path, String, bool)>) {
     };
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
-    let mut app = App::new(proxy, silent);
+    let mut app = App::new(proxy, silent, headless, mcp);
+    app.start_cli();
     if let Err(err) = event_loop.run_app(&mut app) {
         eprintln!("tern: event loop error: {err}");
+    }
+    // The throwaway profile of a CLI / MCP run goes away with the process.
+    if let Some(dir) = app.cli_dir.clone() {
+        for _ in 0..12 {
+            if std::fs::remove_dir_all(&dir).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 }

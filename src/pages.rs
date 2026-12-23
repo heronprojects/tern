@@ -456,7 +456,7 @@ const SILENT_CSS: &str = r#"
   }
   .center { width: 640px; max-width: calc(100% - 48px); margin: 0 auto; padding: 12vh 0 40px; }
   .brand { display: flex; align-items: center; gap: 16px; margin-bottom: 26px; }
-  .brand img { width: 52px; height: 52px; border: 1px solid var(--line); }
+  .brand img { width: 52px; height: 52px; }
   .brand h1 { margin: 0; font-size: 1.9em; font-weight: 600; }
   .brand p { margin: 2px 0 0; color: var(--muted); }
   .search { height: 42px; display: flex; align-items: center; background: var(--field); border: 1px solid var(--field-border); }
@@ -705,6 +705,8 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
       <div class="card">
         <div class="set"><div class="txt"><label for="block_trackers">Block common trackers</label><small>Stops requests to well-known ad and analytics hosts made by page scripts.</small></div>
           <div class="ctl"><input id="block_trackers" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label for="captcha_helper">Auto-tick CAPTCHA boxes</label><small>Clicks the "I am human" box in Cloudflare Turnstile, Google reCAPTCHA and hCaptcha when it shows up. It cannot solve picture puzzles.</small></div>
+          <div class="ctl"><input id="captcha_helper" type="checkbox"></div></div>
         <div class="set"><div class="txt"><label>Browsing data</label><small>Cache, cookies and site storage. You will be signed out of websites.</small></div>
           <div class="ctl"><button class="btn danger" data-clear="cache">Clear browsing data</button></div></div>
         <div class="set"><div class="txt"><label>History</label><small>Pages you visited, used for address bar suggestions.</small></div>
@@ -742,7 +744,7 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
   var S = __SETTINGS__;
   var KEYS = __KEYS__;
   var FIELDS = ["theme", "font_family", "ui_scale", "compact_mode", "search_engine", "custom_search_url",
-    "homepage", "restore_session", "suspend_timeout_secs", "keep_audio_tabs", "block_trackers", "show_scrollbars"];
+    "homepage", "restore_session", "suspend_timeout_secs", "keep_audio_tabs", "block_trackers", "show_scrollbars", "captcha_helper"];
   var $ = function (id) { return document.getElementById(id); };
   var msg = $("msg");
   var msgTimer = null;

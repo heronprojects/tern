@@ -138,13 +138,6 @@
     box-shadow: inset 0 -1px 0 var(--line);
   }
 
-  #silent-label {
-    align-self: center;
-    margin: 0 12px 0 2px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
   #appicon {
     flex: 0 0 auto;
     width: calc(var(--tab-h) + 2px);
@@ -717,7 +710,10 @@
     pointer-events: none;
     transition: opacity 180ms ease;
   }
-  #veil.on { opacity: 1; }
+  /* Shown at once (no fade-in): the page veil sits over the page and the chrome veil over the
+     window, and fading both in over different colours flashed a slightly different shade at the
+     edges. Only the release fades out. */
+  #veil.on { opacity: 1; transition: none; }
   #veil img {
     width: 116px;
     height: 116px;
@@ -735,7 +731,6 @@
     <div class="edge" id="edge-nw" data-edge="nw"></div>
     <div class="edge" id="edge-ne" data-edge="ne"></div>
     <div id="appicon" title="Tern"><img id="brand-icon" alt="" draggable="false"></div>
-    <span id="silent-label" class="quiet">Silent Tern</span>
     <div id="tab-strip"></div>
     <button id="newtab" title="New tab (Ctrl+T)" aria-label="New tab"><span class="ic">&#xE710;</span></button>
     <div id="drag-space"></div>
@@ -1571,6 +1566,7 @@
     s.setProperty("--assistant-w", (layout.assistant_w || 340) + "px");
     s.setProperty("--ui-scale", String(next.ui_scale || 1));
     root.toggleAttribute("data-silent", !!next.silent);
+    $("appicon").title = next.silent ? "Silent Tern" : "Tern";
     $("assistant").classList.toggle("hidden", !next.assistant_open);
     $("nav-assistant").classList.toggle("on", !!next.assistant_open);
     document.body.classList.toggle("finding", !!next.find_open);

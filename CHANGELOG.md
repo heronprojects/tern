@@ -2,6 +2,22 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.4.0
+
+- For agents and AI IDEs: `tern --headless [--json] <url>` loads a page in a hidden window with
+  its own throwaway profile and prints the title, address and visible text. `tern --mcp` is a
+  small MCP server on stdin/stdout with one tool, `fetch_page`, so an agent can read web pages
+  through Tern. Neither mode touches your profile, settings or history.
+- New CAPTCHA helper (Settings -> Privacy -> Auto-tick CAPTCHA boxes, on by default): clicks the
+  "I am human" box in Cloudflare Turnstile, Google reCAPTCHA and hCaptcha when it shows up. It
+  cannot solve picture puzzles.
+- Silent Tern's tab strip now shows the silent bird icon like normal Tern, not the words
+  "Silent Tern" (the tooltip still says it).
+- Silent Tern's start page icon no longer has a box outline.
+- Dragging now shows the veil at once and only fades it out on release, so no slightly different
+  shade flashes at the bottom bar while dragging.
+- Fixed: Tern Assistant reading the page you are on now handles the page data correctly.
+
 ## 0.3.12
 
 - Fixed Silent Tern dragging: the page used the normal dark veil colour, which left dark bars

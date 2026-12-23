@@ -70,6 +70,8 @@ A built-in password manager with one master password:
 ### More privacy defaults
 
 - Tracker blocking for well-known ad and analytics hosts.
+- CAPTCHA helper (on by default, Settings -> Privacy): clicks the "I am human" box in Cloudflare
+  Turnstile, Google reCAPTCHA and hCaptcha when it shows up. It does not solve picture puzzles.
 - A clean, minimal profile; session restore keeps your tabs, nothing more.
 - Only two hosts are ever contacted on its own: **api.github.com** (a version check) and
   **github.com** (to download an update). Nothing about the computer is sent.
@@ -129,6 +131,25 @@ history, bookmarks, and the encrypted password vault).
 **Requirements:** Windows 10 or newer (x64) and the Microsoft Edge WebView2 Runtime (already
 installed on Windows 11 and most Windows 10 computers). Silent Tern and Tern Assistant need a
 processor with AVX2 and 8 GB of memory; they are optional - everything else works without them.
+
+## For agents: CLI and MCP
+
+Tern works headless for scripts, AI IDEs and agents. Both modes run in a hidden window with a
+throwaway profile in `%TEMP%` (your profile, settings and history are never touched) and print
+to stdout.
+
+```powershell
+# Load a page and print its title, address and visible text
+tern.exe --headless https://example.com
+
+# Same, as one JSON line: { "url", "title", "text" }
+tern.exe --headless --json https://example.com
+
+# A small MCP server on stdin/stdout (JSON-RPC); it offers one tool: fetch_page(url)
+tern.exe --mcp
+```
+
+Example MCP client config: `"command": "C:\\path\\to\\tern.exe", "args": ["--mcp"]`.
 
 ## Building from source
 

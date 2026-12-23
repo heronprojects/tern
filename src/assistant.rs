@@ -87,6 +87,11 @@ impl Page {
     /// the page is taken over, the text is cut to a size the model can take.
     pub fn from_json(raw: &str) -> Option<Self> {
         let value: Value = serde_json::from_str(raw).ok()?;
+        // wry hands back a JS string result JSON-encoded, so the object arrives as a string.
+        let value = match value.as_str() {
+            Some(inner) => serde_json::from_str::<Value>(inner).ok()?,
+            None => value,
+        };
         let text: String = value["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
             return None;
