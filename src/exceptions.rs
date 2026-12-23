@@ -26,6 +26,23 @@ const SHARED: &[&str] = &[
     "trycloudflare.com", "r2.dev", "eu.org", "uk.com", "us.com", "de.com",
 ];
 
+fn is_registry(labels: &[&str]) -> bool {
+    labels.len() == 2
+        && labels[1].len() == 2
+        && matches!(labels[0], "co" | "com" | "net" | "org" | "gov" | "edu" | "ac" | "gob" | "or" | "ne" | "go" | "gouv" | "mil")
+}
+
+/// The website a host belongs to: www.example.com and login.example.com are example.com.
+pub fn website(host: &str) -> String {
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() <= 2 || host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') {
+        return host.to_string();
+    }
+    let end = &labels[labels.len() - 2..];
+    let keep = if is_registry(end) || SHARED.contains(&end.join(".").as_str()) { 3 } else { 2 };
+    labels[labels.len().saturating_sub(keep)..].join(".")
+}
+
 impl Exception {
     pub fn covers(&self, host: &str) -> bool {
         host == self.domain
@@ -82,10 +99,7 @@ pub fn parse(input: &str, subdomains: bool, enabled: bool) -> Result<Exception, 
     if matches!(top, "local" | "localhost" | "internal" | "intranet" | "lan" | "home" | "corp" | "arpa" | "invalid" | "test") {
         return Err("Only public websites can be exceptions.".into());
     }
-    let registry = labels.len() == 2
-        && top.len() == 2
-        && matches!(labels[0], "co" | "com" | "net" | "org" | "gov" | "edu" | "ac" | "gob" | "or" | "ne" | "go" | "gouv" | "mil");
-    if registry || subdomains && SHARED.contains(&host.as_str()) {
+    if is_registry(&labels) || subdomains && SHARED.contains(&host.as_str()) {
         return Err(format!("{host} is shared by many unrelated websites. Add the exact website instead."));
     }
     Ok(Exception { domain: host, subdomains, enabled })
@@ -164,6 +178,12 @@ mod tests {
         assert_eq!(host_of("https://user:pw@WWW.a.com:8443/x@b.com"), "www.a.com");
         assert_eq!(host_of("https://a.com\\@b.com/"), "a.com");
         assert_eq!(host_of("a.com."), "a.com");
+        for (host, site) in [
+            ("a.com", "a.com"), ("www.login.a.com", "a.com"), ("news.bbc.co.uk", "bbc.co.uk"), ("co.uk", "co.uk"),
+            ("x.someone.github.io", "someone.github.io"), ("1.2.3.4", "1.2.3.4"), ("www.abc.onion", "abc.onion"), ("", ""),
+        ] {
+            assert_eq!(website(host), site, "{host}");
+        }
     }
 
     #[test]

@@ -56,7 +56,7 @@
   <h2 class="group">Silent Tern</h2>
   <div class="opts">
     <div><span>Browse through Tor<small>New identity every time, nothing is kept.</small></span><button class="btn" id="silent">Open Silent Tern</button></div>
-    <div><span>Website exceptions<small id="n-ex"></small></span><button class="btn" data-nav="tern://settings#silent">Silent Tern settings</button></div>
+    <div><span>Website exceptions<small id="n-ex"></small></span><button class="btn" id="silent-settings">Open its settings</button></div>
   </div>
 </div>
 <script>
@@ -121,6 +121,7 @@
   $("filter").addEventListener("input", drawData);
   $("again").addEventListener("click", read);
   $("silent").addEventListener("click", function () { send({ type: "action", action: "silent" }); });
+  $("silent-settings").addEventListener("click", function () { send({ type: "silent_settings" }); });
   confirmClick($("stats-reset"), "Click again to reset", function () { send({ type: "stats_reset" }); });
   confirmClick($("clear-data"), "Click again to clear", function () { send({ type: "clear", target: "cache" }); setTimeout(read, 1500); });
   confirmClick($("clear-history"), "Click again to clear", function () { send({ type: "clear", target: "history" }); setTimeout(read, 200); });

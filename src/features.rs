@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use wry::{MemoryUsageLevel, WebView, WebViewExtWindows};
 
 use crate::downloads::{self, Hub, Notice, SharedHub};
+use crate::config::SilentSettings;
 use crate::exceptions::{self, Exception};
 use crate::native_menu::{self, Entry};
 use crate::permissions::{self, SharedGate, State, KINDS, POPUPS};
@@ -55,7 +56,14 @@ enum Ask {
     /// A download has nowhere to go.
     Folder { download: u64 },
     /// Silent Tern: a website is stuck in its security check.
-    Exception { host: String },
+    Stuck { host: String },
+}
+
+/// What to start after this window has ended.
+pub enum Relaunch {
+    Profile(String),
+    /// Silent Tern with a new identity.
+    Silent,
 }
 
 impl Ask {
@@ -64,7 +72,7 @@ impl Ask {
             Self::Permission { .. } => &["Allow", "Allow once", "Block"],
             Self::Popup { .. } => &["Allow", "Open once", "Block"],
             Self::Folder { .. } => &["Choose folder", "Cancel download"],
-            Self::Exception { .. } => &["Add to Website Exceptions"],
+            Self::Stuck { .. } => &["New Tor route", "Add to Website Exceptions"],
         }
     }
 }
@@ -81,8 +89,11 @@ struct Challenge {
 pub struct More {
     pub gate: SharedGate,
     pub hub: SharedHub,
-    /// False for `--headless` and `--mcp`, which never save files.
-    may_download: bool,
+    /// True for the normal browser: not Silent Tern, not `--headless` or `--mcp`.
+    plain: bool,
+    /// `--headless` and `--mcp` never save files.
+    cli: bool,
+    pub silent: SilentSettings,
     pub shortcuts: Shortcuts,
     /// "Add to shortcuts": the website for the dialog on tern://shortcuts.
     draft: Option<Value>,
@@ -96,14 +107,14 @@ pub struct More {
     challenges: HashMap<u64, Challenge>,
     /// Websites the exception was already offered for.
     offered: HashSet<String>,
-    /// The profile to start after this window has ended.
-    pub relaunch: Option<String>,
+    pub relaunch: Option<Relaunch>,
 }
 
 impl More {
-    /// Silent Tern only gets the website exceptions; nothing else of the profile.
-    pub fn new(dir: &Path, download_dir: &str, silent: bool, cli: bool) -> Self {
-        let plain = !silent && !cli;
+    /// Silent Tern only gets its own settings and the website exceptions; nothing else of the
+    /// profile.
+    pub fn new(dir: &Path, download_dir: &str, silent: Option<SilentSettings>, cli: bool) -> Self {
+        let plain = silent.is_none() && !cli;
         let gate = SharedGate::default();
         let mut hub = Hub::default();
         let (mut shortcuts, mut stats) = (Shortcuts::default(), Stats::default());
@@ -113,15 +124,21 @@ impl More {
             shortcuts = Shortcuts::load(dir);
             stats = Stats::load(dir);
         }
+        if let Some(silent) = &silent {
+            hub.dir = download_dir.into();
+            hub.allowed = silent.allow_downloads;
+        }
         Self {
             gate,
             hub: Rc::new(RefCell::new(hub)),
-            may_download: plain,
+            plain,
+            cli,
             shortcuts,
             draft: None,
             stats,
             stats_dirty: false,
-            exceptions: if silent { exceptions::load(dir) } else { Vec::new() },
+            exceptions: if silent.is_some() { exceptions::load(dir) } else { Vec::new() },
+            silent: silent.unwrap_or_default(),
             prompts: Vec::new(),
             next_prompt: 0,
             finishing: Vec::new(),
@@ -228,11 +245,11 @@ impl App {
                 }
                 self.downloads_changed();
             }
-            Ask::Exception { host } => {
-                if choice == Some(0) {
-                    self.add_exception(&host);
-                }
-            }
+            Ask::Stuck { host } => match choice {
+                Some(0) => self.new_route(&host),
+                Some(1) => self.add_exception(&host),
+                _ => {}
+            },
         }
         self.apply_bounds();
         self.push_state();
@@ -272,26 +289,24 @@ impl App {
             let _ = proxy.send_event(UserEvent::View { tab, event });
         };
         let windows = view_events::attach_new_window(&webview, emit.clone());
-        // Silent Tern refuses both on its own (see build_content_view).
-        let rest = if self.silent.is_some() {
+        // Silent Tern refuses every permission on its own (see build_content_view).
+        let permissions = if self.silent.is_some() {
             Ok(())
         } else {
             permissions::attach(&webview, self.more.gate.clone(), move |request, origin, kind| {
                 emit(ViewEvent::Permission { request, origin, kind });
             })
-            .and_then(|_| {
-                let hub = self.more.may_download.then(|| self.more.hub.clone());
-                downloads::attach(&webview, tab, hub, self.download_emitter(tab))
-            })
         };
-        if let Err(err) = windows.and(rest) {
+        let hub = (!self.more.cli).then(|| self.more.hub.clone());
+        let downloads = downloads::attach(&webview, tab, hub, self.download_emitter(tab));
+        if let Err(err) = windows.and(permissions).and(downloads) {
             eprintln!("tern: view features error: {err}");
         }
     }
 
     /// Once the chrome exists: bring the engine's own permission list in line.
     pub fn sync_permissions(&self) {
-        let Some(chrome) = self.chrome.as_ref().filter(|_| self.more.may_download) else { return };
+        let Some(chrome) = self.chrome.as_ref().filter(|_| self.more.plain) else { return };
         let proxy = self.proxy.clone();
         let changed = move || {
             let _ = proxy.send_event(UserEvent::PermissionsChanged);
@@ -303,7 +318,7 @@ impl App {
 
     pub fn on_permission(&mut self, tab: u64, request: u64, origin: String, kind: &'static str) {
         // Nobody is there to answer in command line mode.
-        if self.index_of(tab).is_none() || !self.more.may_download {
+        if self.index_of(tab).is_none() || self.more.cli {
             permissions::answer(&self.more.gate, request, false);
             return;
         }
@@ -367,7 +382,7 @@ impl App {
     pub fn features_on_close(&mut self, tab: &mut Tab) {
         self.drop_page_prompts(tab.id);
         self.more.challenges.remove(&tab.id);
-        self.more.prompts.retain(|prompt| prompt.tab != tab.id || !matches!(prompt.ask, Ask::Exception { .. }));
+        self.more.prompts.retain(|prompt| prompt.tab != tab.id || !matches!(prompt.ask, Ask::Stuck { .. }));
         self.finish_in_background(tab);
     }
 
@@ -430,6 +445,10 @@ impl App {
                 self.ask(tab, format!("Cannot save the download: {problem}."), Ask::Folder { download });
                 return;
             }
+            Notice::Refused => {
+                self.toast("Downloads are off in Silent Tern. Allow them in its settings.");
+                return;
+            }
             Notice::Started(id) | Notice::Changed(id) => {
                 let message = self.more.hub.borrow().entry(id).and_then(|entry| {
                     let name = Path::new(&entry.path).file_name()?.to_string_lossy().into_owned();
@@ -453,7 +472,8 @@ impl App {
     }
 
     fn downloads_changed(&mut self) {
-        let result = self.more.hub.borrow().store(&self.config_dir);
+        // Silent Tern forgets its list.
+        let result = if self.more.plain { self.more.hub.borrow().store(&self.config_dir) } else { Ok(()) };
         if let Err(err) = result {
             self.toast(&err);
         }
@@ -477,7 +497,10 @@ impl App {
         }
         self.settings.download_dir = dir.to_string_lossy().into_owned();
         self.more.hub.borrow_mut().dir = dir.to_path_buf();
-        config::save_settings(&self.config_dir, &self.settings);
+        // Silent Tern works with changed settings and must not write those over the normal ones.
+        let mut saved = if self.silent.is_some() { config::load_settings(&self.config_dir) } else { self.settings.clone() };
+        saved.download_dir = self.settings.download_dir.clone();
+        config::save_settings(&self.config_dir, &saved);
         self.pages_dirty.set(true);
         self.toast("Download folder changed");
         self.push_page(SETTINGS_URL);
@@ -578,8 +601,7 @@ impl App {
             "Use your normal internet connection for {domain} and its subdomains in Silent Tern?\n\n\
              {domain} will see your real public IP address, and your internet provider can see that you visit it. \
              All other websites keep using Tor.\n\n\
-             The exception is saved in your settings (Settings > Silent Tern > Website Exceptions), \
-             also when it is added from Silent Tern."
+             The exception is kept in the settings of Silent Tern until you remove it."
         );
         if !self.confirm(&question) {
             return;
@@ -590,6 +612,55 @@ impl App {
             Ok(()) => self.toast(&format!("{domain} now uses the normal connection")),
             Err(err) => self.message(&err),
         }
+    }
+
+    /// The website gets another way through Tor and loads again.
+    fn new_route(&mut self, host: &str) {
+        let Some(router) = self.silent.as_ref().and_then(|silent| silent.router.clone()) else {
+            return self.toast("This needs a restart of Silent Tern");
+        };
+        router.new_route(host);
+        let site = exceptions::website(host);
+        // If the check comes back, it may be offered again.
+        self.more.offered.retain(|other| exceptions::website(other) != site);
+        for idx in 0..self.tabs.len() {
+            let tab = &self.tabs[idx];
+            if tab.view.is_some() && exceptions::website(&exceptions::host_of(&tab.url)) == site {
+                self.more.challenges.remove(&tab.id);
+                self.load_into_view(idx);
+            }
+        }
+        self.toast(&format!("{site} uses a new Tor route"));
+    }
+
+    fn new_identity(&mut self) {
+        if self.silent.is_some() && self.may_quit() {
+            self.more.relaunch = Some(Relaunch::Silent);
+            self.quit_soon();
+        }
+    }
+
+    /// Changes one setting of Silent Tern, at once and for the next time.
+    fn set_silent(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        if !self.more.silent.set(key, value) {
+            return Err("This setting could not be changed.".into());
+        }
+        self.more.silent.apply(&mut self.settings);
+        self.more.hub.borrow_mut().allowed = self.more.silent.allow_downloads;
+        let js = format!(
+            "window.__ternBars && window.__ternBars({}); window.__ternSetBlocking && window.__ternSetBlocking({});",
+            self.settings.show_scrollbars, self.settings.block_trackers
+        );
+        for view in self.tabs.iter().filter_map(|tab| tab.view.as_ref()) {
+            let _ = view.evaluate_script(&js);
+        }
+        self.pages_dirty.set(true);
+        self.push_state();
+        if matches!(key, "ui_scale" | "compact_mode") {
+            self.apply_bounds();
+            self.reload_active_page();
+        }
+        self.more.silent.store(&self.config_dir)
     }
 
     /// Back to Tor for whatever exception covers `host`.
@@ -638,8 +709,8 @@ impl App {
         let stuck = item.count >= CHECK_REPEATS || now - item.since >= CHECK_STUCK;
         item.look_at = (!stuck).then_some(item.since + CHECK_STUCK);
         if stuck && exceptions::parse(&host, true, true).is_ok() && self.more.offered.insert(host.clone()) {
-            let text = format!("{host} keeps repeating its security check through Tor. Your normal connection may work, but shows it your real IP address.");
-            self.ask(tab, text, Ask::Exception { host });
+            let text = format!("{host} keeps repeating its security check. Another Tor route often helps. An exception shows it your real IP address.");
+            self.ask(tab, text, Ask::Stuck { host });
         }
     }
 
@@ -679,8 +750,10 @@ impl App {
             if direct {
                 entries.push(Entry::Item(5, "Use Tor for this website again", true));
             } else if exceptions::parse(&host, true, true).is_ok() {
+                entries.push(Entry::Item(7, "New Tor route for this website", true));
                 entries.push(Entry::Item(4, "Add to Website Exceptions...", true));
             }
+            entries.push(Entry::Item(8, "All website exceptions", true));
         } else {
             let gate = self.more.gate.borrow();
             for (k, kind) in KINDS.iter().enumerate() {
@@ -696,9 +769,6 @@ impl App {
             entries.push(Entry::Separator);
             entries.push(Entry::Item(2, "Add to shortcuts...", true));
             entries.push(Entry::Item(1, "Clear data of this website", true));
-            if exceptions::parse(&host, true, true).is_ok() {
-                entries.push(Entry::Item(4, "Silent Tern: add to Website Exceptions...", true));
-            }
         }
         entries.push(Entry::Separator);
         entries.push(Entry::Item(6, "Page information", true));
@@ -715,6 +785,8 @@ impl App {
             4 => self.add_exception(&host),
             5 => self.disable_exception(&host),
             6 => self.page_info(tab),
+            7 => self.new_route(&host),
+            8 => self.open_page(&format!("{SETTINGS_URL}#exceptions")),
             _ => {
                 let n = chosen as usize - 100;
                 if let Some(kind) = KINDS.get(n / 3) {
@@ -734,7 +806,16 @@ impl App {
         };
         let mut entries = Vec::new();
         if self.silent.is_some() {
-            developer(&mut entries);
+            entries.push(Entry::Item(23, "New identity", true));
+            entries.push(Entry::Separator);
+            entries.push(Entry::Item(1, "Downloads", self.more.silent.allow_downloads));
+            entries.push(Entry::Item(7, "Memory use", true));
+            let mut tools = Vec::new();
+            developer(&mut tools);
+            entries.push(Entry::Sub("Developer".into(), tools));
+            entries.push(Entry::Separator);
+            entries.push(Entry::Item(9, "Tutorial", true));
+            entries.push(Entry::Item(10, "Settings", true));
         } else {
             for (id, label) in [
                 (1, "Downloads"),
@@ -769,6 +850,11 @@ impl App {
                     if view_events::open_task_manager(chrome).is_err() {
                         self.toast("This WebView2 Runtime has no task manager");
                     }
+                }
+            }
+            23 => {
+                if self.confirm("Start with a new identity?\n\nAll tabs of Silent Tern are closed and their data is deleted.") {
+                    self.new_identity();
                 }
             }
             1..=10 => self.open_page(pages[chosen as usize - 1]),
@@ -817,7 +903,7 @@ impl App {
         }
         profiles::set_active(&base, id)?;
         // `run` starts the other profile after this one has saved everything and closed.
-        self.more.relaunch = Some(id.to_string());
+        self.more.relaunch = Some(Relaunch::Profile(id.to_string()));
         self.quit_soon();
         Ok(())
     }
@@ -826,6 +912,16 @@ impl App {
         let base = config::base_dir();
         let current = profiles::current(&base);
         profiles::load(&base).list.into_iter().find(|profile| profile.id == current).map(|profile| profile.name).unwrap_or_default()
+    }
+
+    /// Tells the router whose page is in front, so its requests take the right Tor route.
+    pub fn route_active(&self) {
+        let router = self.silent.as_ref().and_then(|silent| silent.router.as_ref());
+        if let (Some(router), Some(idx)) = (router, self.active_index()) {
+            if is_web_url(&self.tabs[idx].url) {
+                router.visit(&exceptions::host_of(&self.tabs[idx].url));
+            }
+        }
     }
 
     /// Shows a built-in page: in the tab that already has it, or in a new one.
@@ -969,7 +1065,8 @@ impl App {
 
     /// The blocker stopped a request in a page.
     pub fn on_blocked(&mut self, tab: u64, tracker: &str) {
-        let Some(idx) = self.index_of(tab).filter(|_| self.silent.is_none()) else { return };
+        // Silent Tern counts too, but only for this session (see `save_all`).
+        let Some(idx) = self.index_of(tab) else { return };
         let site = privacy::site_of(&exceptions::host_of(&self.tabs[idx].url));
         if self.more.stats.count(tracker, &site) {
             self.more.stats_dirty = true;
@@ -984,7 +1081,6 @@ impl App {
         let kinds = || json!(KINDS.iter().map(|kind| json!({ "id": kind.id, "label": kind.label })).collect::<Vec<_>>());
         match url {
             SETTINGS_URL => {
-                let base = config::base_dir();
                 let dir = Path::new(&self.settings.download_dir);
                 // Looked at without creating it; that happens with the first download.
                 let missing_drive = dir.ancestors().last().is_some_and(|root| !root.exists());
@@ -993,13 +1089,24 @@ impl App {
                 } else {
                     ""
                 };
+                if self.silent.is_some() {
+                    return json!({
+                        "settings": self.more.silent,
+                        "exceptions": exceptions::load(&self.config_dir),
+                        "tor": self.tor_json(),
+                        "blocked": self.more.stats.total,
+                        "download_dir": self.settings.download_dir,
+                        "download_default": downloads::DEFAULT_DIR,
+                        "download_problem": problem,
+                    });
+                }
+                let base = config::base_dir();
                 json!({
                     "download_dir": self.settings.download_dir,
                     "download_default": downloads::DEFAULT_DIR,
                     "download_problem": problem,
                     "kinds": kinds(),
                     "permissions": self.permissions_json(),
-                    "exceptions": exceptions::load(&self.config_dir),
                     "profile": profiles::current(&base),
                     "profiles": profiles::load(&base).list,
                 })
@@ -1064,10 +1171,13 @@ impl App {
             ("app_menu", None) => return self.show_app_menu(),
             _ => {}
         }
-        if self.silent.is_some() {
+        let silent = self.silent.is_some();
+        if !silent && kind == "silent_settings" {
+            // Silent Tern has its own settings page, in its own window.
+            self.open_silent(SETTINGS_URL, false);
             return;
         }
-        if (kind, tab) == ("profile_menu", None) {
+        if !silent && (kind, tab) == ("profile_menu", None) {
             let entries = self.profile_entries();
             if let Some(chosen) = self.popup(&entries) {
                 self.profile_chosen(chosen);
@@ -1079,9 +1189,18 @@ impl App {
         if kind == "page_data" {
             let data = self.page_data(&url);
             self.send_page_data(id, &data);
-            if url == PRIVACY_URL {
+            if url == PRIVACY_URL || silent && url == SETTINGS_URL {
                 self.read_site_data(id);
             }
+            return;
+        }
+        let shared = matches!(
+            (url.as_str(), kind),
+            (DOWNLOADS_URL, _)
+                | (SETTINGS_URL, "download_dir_choose" | "download_dir_reset")
+                | (SETTINGS_URL, "exception_save" | "exception_delete" | "silent_set" | "silent_clear" | "new_identity")
+        );
+        if silent && !shared {
             return;
         }
         // Every page may only do what its own controls do.
@@ -1106,13 +1225,35 @@ impl App {
                 }
                 Ok(())
             }
-            (SETTINGS_URL, "exception_save") => {
+            (SETTINGS_URL, "silent_set") if silent => {
+                let result = self.set_silent(text(value, "key"), &value["value"]);
+                self.push_page(SETTINGS_URL);
+                result
+            }
+            (SETTINGS_URL, "silent_clear") if silent => {
+                self.more.stats.reset();
+                match self.chrome.as_ref().map(|chrome| chrome.clear_all_browsing_data()) {
+                    Some(Ok(())) => {
+                        self.toast("Website data of this session deleted");
+                        Ok(())
+                    }
+                    _ => Err("The website data could not be deleted.".into()),
+                }
+            }
+            (SETTINGS_URL, "new_identity") if silent => {
+                self.new_identity();
+                Ok(())
+            }
+            (SETTINGS_URL, "exception_save") if silent => {
                 let flag = |name: &str| value.get(name).and_then(Value::as_bool).unwrap_or(false);
                 exceptions::parse(text(value, "domain"), flag("subdomains"), flag("enabled"))
                     .and_then(|item| self.save_exception(text(value, "old"), item))
             }
-            (SETTINGS_URL, "exception_delete") => {
-                exceptions::remove(&self.config_dir, text(value, "domain")).map(|_| self.push_page(SETTINGS_URL))
+            (SETTINGS_URL, "exception_delete") if silent => {
+                exceptions::remove(&self.config_dir, text(value, "domain")).map(|list| {
+                    self.on_exceptions(list);
+                    self.push_page(SETTINGS_URL);
+                })
             }
             (SETTINGS_URL, "profile_create") => {
                 profiles::create(&config::base_dir(), text(value, "name")).map(|_| self.push_page(SETTINGS_URL))

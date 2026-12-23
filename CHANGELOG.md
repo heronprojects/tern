@@ -2,6 +2,19 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.5.2
+
+- **Fixed: endless security checks in Silent Tern.** A website and its check went through different
+  Tor routes, so the check saw another visitor than the website. Now everything a website loads
+  shares one route, and it stays the same while you are there.
+- New in the menu left of the address: **New Tor route for this website**. Silent Tern also offers
+  it when a check keeps repeating. Websites that block Tor completely still need an exception.
+- The made-up PC of Silent Tern is now always a Windows PC and can be switched off.
+- **Silent Tern has its own settings:** website exceptions, made-up PC, trackers, downloads, search
+  engine and look. The website exceptions moved there from the normal settings.
+- Silent Tern also has its own tutorial, a main menu, **New identity**, and downloads if you allow them.
+- Tabs are wide and all the same width. They only get smaller when the strip is full.
+
 ## 0.5.1
 
 Small hotfix.

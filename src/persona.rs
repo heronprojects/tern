@@ -21,6 +21,8 @@ pub struct Persona {
     gpu_vendor: &'static str,
     gpu: &'static str,
     timezone: &'static str,
+    /// False: websites see the real engine and hardware. Tor, time zone and language stay.
+    disguise: bool,
     /// Seed for the tiny changes to canvas and audio fingerprints.
     seed: u32,
 }
@@ -31,7 +33,10 @@ fn pick<T: Copy>(list: &[T]) -> T {
 
 impl Persona {
     /// `real_screen` is the smallest believable screen, since windows can be that big.
-    pub fn random(engine: &str, real_screen: (u32, u32)) -> Self {
+    ///
+    /// Always a Windows PC: the engine behaves like one everywhere (fonts, graphics, sound), and a
+    /// "Mac" that does not is what security checks look for.
+    pub fn random(engine: &str, real_screen: (u32, u32), disguise: bool) -> Self {
         type Os = (&'static str, &'static str, &'static str, &'static [&'static str], &'static [(&'static str, &'static str)]);
         const SYSTEMS: &[Os] = &[
             (
@@ -41,21 +46,8 @@ impl Persona {
                     ("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)"),
                     ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F82) Direct3D11 vs_5_0 ps_5_0, D3D11)"),
                     ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)"),
-                ],
-            ),
-            (
-                "macOS", "MacIntel", "Macintosh; Intel Mac OS X 10_15_7", &["14.7.1", "15.3.0", "15.6.1"],
-                &[
-                    ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)"),
-                    ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"),
-                    ("Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"),
-                ],
-            ),
-            (
-                "Linux", "Linux x86_64", "X11; Linux x86_64", &["6.8.0", "6.12.0", "6.14.0"],
-                &[
-                    ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)"),
-                    ("Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) Xe Graphics (TGL GT2), OpenGL 4.6)"),
+                    ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+                    ("Google Inc. (AMD)", "ANGLE (AMD, AMD Radeon RX 6600 (0x000073FF) Direct3D11 vs_5_0 ps_5_0, D3D11)"),
                 ],
             ),
         ];
@@ -87,6 +79,7 @@ impl Persona {
             gpu_vendor,
             gpu,
             timezone: pick(ZONES),
+            disguise,
             seed: random_u64() as u32,
         }
     }
@@ -112,7 +105,7 @@ impl Persona {
             "fullVersionList": brands(&full),
             "platform": self.os,
             "platformVersion": self.os_version,
-            "architecture": if self.os == "macOS" { "arm" } else { "x86" },
+            "architecture": "x86",
             "bitness": "64",
             "model": "",
             "mobile": false,
@@ -122,7 +115,7 @@ impl Persona {
 
     /// Browser switches: everything goes through Tor on `port`, or nowhere.
     pub fn browser_args(&self, port: u16) -> String {
-        [
+        let mut args = vec![
             format!("--proxy-server=socks5://127.0.0.1:{port}"),
             // Not even addresses on this computer may skip the proxy.
             "--proxy-bypass-list=<-loopback>".into(),
@@ -136,18 +129,29 @@ impl Persona {
             "--disable-sync".into(),
             "--dns-prefetch-disable".into(),
             "--no-pings".into(),
+            // No website may reuse a connection, and with it the Tor route, of another one.
+            "--enable-features=PartitionConnectionsByNetworkIsolationKey".into(),
             // SmartScreen would send every address to Microsoft.
             "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,WebGPU,Translate".into(),
             "--lang=en-US".into(),
             format!("--time-zone-for-testing={}", self.timezone),
-            format!("--user-agent=\"{}\"", self.user_agent()),
-        ]
-        .join(" ")
+        ];
+        if self.disguise {
+            args.push(format!("--user-agent=\"{}\"", self.user_agent()));
+        }
+        args.join(" ")
     }
 
     /// Engine-level overrides (DevTools protocol), sent to every page, frame and worker.
     pub fn overrides(&self) -> Vec<(&'static str, Value)> {
-        vec![
+        let mut list = vec![
+            ("Emulation.setTimezoneOverride", json!({ "timezoneId": self.timezone })),
+            ("Emulation.setLocaleOverride", json!({ "locale": "en-US" })),
+        ];
+        if !self.disguise {
+            return list;
+        }
+        list.extend([
             (
                 "Emulation.setUserAgentOverride",
                 json!({
@@ -157,8 +161,6 @@ impl Persona {
                     "userAgentMetadata": self.metadata(),
                 }),
             ),
-            ("Emulation.setTimezoneOverride", json!({ "timezoneId": self.timezone })),
-            ("Emulation.setLocaleOverride", json!({ "locale": "en-US" })),
             ("Emulation.setHardwareConcurrencyOverride", json!({ "hardwareConcurrency": self.cores })),
             (
                 "Emulation.setDeviceMetricsOverride",
@@ -167,7 +169,8 @@ impl Persona {
                     "screenWidth": self.screen.0, "screenHeight": self.screen.1,
                 }),
             ),
-        ]
+        ]);
+        list
     }
 
     /// Runs before the scripts of every page, frame and worker.
@@ -182,16 +185,23 @@ impl Persona {
             "gpuVendor": self.gpu_vendor,
             "gpu": self.gpu,
             "seed": self.seed,
+            "plain": !self.disguise,
         });
         PAGE_SCRIPT.replace("__PERSONA__", &data.to_string())
     }
 
     /// Label and value pairs for the start page.
     pub fn summary(&self) -> Vec<(&'static str, String)> {
+        if !self.disguise {
+            return vec![
+                ("PC", "Your real one (the made-up PC is off)".into()),
+                ("Time zone", self.timezone.replace('_', " ")),
+            ];
+        }
         vec![
             ("System", format!("{} {}", self.os, self.os_version)),
             ("Processor", format!("{} cores", self.cores)),
-            ("Graphics", self.gpu.split(',').nth(1).unwrap_or(self.gpu).split(" (0x").next().unwrap_or("").trim().replace("ANGLE Metal Renderer: ", "")),
+            ("Graphics", self.gpu.split(',').nth(1).unwrap_or(self.gpu).split(" (0x").next().unwrap_or("").trim().to_string()),
             ("Screen", format!("{} x {}", self.screen.0, self.screen.1)),
             ("Time zone", self.timezone.replace('_', " ")),
         ]
@@ -204,13 +214,19 @@ mod tests {
 
     #[test]
     fn personas_differ_and_stay_believable() {
-        let list: Vec<Persona> = (0..40).map(|_| Persona::random("143.0.1.2", (1440, 1080))).collect();
+        let list: Vec<Persona> = (0..40).map(|_| Persona::random("143.0.1.2", (1440, 1080), true)).collect();
         let distinct: std::collections::HashSet<String> = list.iter().map(|p| format!("{:?}", p.summary())).collect();
         assert!(distinct.len() > 30);
         for p in &list {
             assert!(p.screen.0 >= 1440 && p.screen.1 >= 1080);
             assert!(p.user_agent().contains("Chrome/143.0.0.0"));
             assert!(!p.script().contains("__PERSONA__"));
+            assert_eq!(p.platform, "Win32");
         }
+        let plain = Persona::random("143.0.1.2", (1440, 1080), false);
+        let args = plain.browser_args(1);
+        assert!(!args.contains("--user-agent") && args.contains("socks5://127.0.0.1:1") && args.contains("webrtc"));
+        assert_eq!(plain.overrides().len(), 2);
+        assert!(plain.script().contains("\"plain\":true"));
     }
 }

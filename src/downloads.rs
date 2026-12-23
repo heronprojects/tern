@@ -58,6 +58,8 @@ struct Stuck {
 #[derive(Default)]
 pub struct Hub {
     pub dir: PathBuf,
+    /// Silent Tern refuses downloads unless its settings allow them.
+    pub allowed: bool,
     pub entries: Vec<Entry>,
     running: HashMap<u64, Running>,
     stuck: HashMap<u64, Stuck>,
@@ -71,6 +73,7 @@ pub type SharedHub = Rc<RefCell<Hub>>;
 pub enum Notice {
     Started(u64),
     Changed(u64),
+    Refused,
     /// The folder cannot be used: number of the waiting download, and why.
     NoFolder(u64, String),
 }
@@ -88,7 +91,7 @@ impl Hub {
             entry.detail = "Tern was closed before it was finished".into();
         }
         let next = entries.iter().map(|entry| entry.id).max().unwrap_or(0);
-        Self { dir: dir.into(), entries, next, ..Self::default() }
+        Self { dir: dir.into(), allowed: true, entries, next, ..Self::default() }
     }
 
     pub fn store(&self, profile: &Path) -> Result<(), String> {
@@ -237,6 +240,10 @@ pub fn attach(
                 // Tern shows downloads itself.
                 args.SetHandled(true)?;
                 let Some(hub) = &hub else { return args.SetCancel(true) };
+                if !hub.borrow().allowed {
+                    emit(Notice::Refused);
+                    return args.SetCancel(true);
+                }
                 let suggested = text(|value| args.ResultFilePath(value))?;
                 let name = Path::new(&suggested).file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let dir = hub.borrow().dir.clone();

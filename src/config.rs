@@ -161,6 +161,94 @@ impl Settings {
     }
 }
 
+/// Settings of Silent Tern. The only thing it keeps, together with the website exceptions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SilentSettings {
+    /// "duckduckgo" or "brave"; the others do not work through Tor.
+    pub search_engine: String,
+    pub ui_scale: f64,
+    pub compact_mode: bool,
+    pub show_scrollbars: bool,
+    pub show_tutorial: bool,
+    pub block_trackers: bool,
+    pub allow_downloads: bool,
+    /// Websites see an invented PC.
+    pub disguise: bool,
+}
+
+impl Default for SilentSettings {
+    fn default() -> Self {
+        Self {
+            search_engine: "duckduckgo".into(),
+            ui_scale: 1.0,
+            compact_mode: false,
+            show_scrollbars: false,
+            show_tutorial: true,
+            block_trackers: true,
+            allow_downloads: false,
+            disguise: true,
+        }
+    }
+}
+
+impl SilentSettings {
+    fn path(dir: &Path) -> PathBuf {
+        dir.join("silent.json")
+    }
+
+    /// Until something is changed, the look follows the normal Tern.
+    pub fn load(dir: &Path, normal: &Settings) -> Self {
+        let mut silent = if Self::path(dir).exists() {
+            load_json(&Self::path(dir))
+        } else {
+            Self {
+                search_engine: normal.search_engine.clone(),
+                ui_scale: normal.ui_scale,
+                compact_mode: normal.compact_mode,
+                show_scrollbars: normal.show_scrollbars,
+                ..Self::default()
+            }
+        };
+        silent.sanitize();
+        silent
+    }
+
+    pub fn store(&self, dir: &Path) -> Result<(), String> {
+        save_json(&Self::path(dir), self)
+    }
+
+    fn sanitize(&mut self) {
+        if !matches!(self.search_engine.as_str(), "duckduckgo" | "brave") {
+            self.search_engine = "duckduckgo".into();
+        }
+        self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.75, 1.5) } else { 1.0 };
+    }
+
+    /// Changes one setting from the page. False if there is no such setting or value.
+    pub fn set(&mut self, key: &str, value: &serde_json::Value) -> bool {
+        let Ok(mut all) = serde_json::to_value(&*self) else { return false };
+        match all.get_mut(key) {
+            Some(slot) => *slot = value.clone(),
+            None => return false,
+        }
+        let Ok(next) = serde_json::from_value(all) else { return false };
+        *self = next;
+        self.sanitize();
+        true
+    }
+
+    /// Puts them over the settings of the normal Tern, which Silent Tern starts with.
+    pub fn apply(&self, settings: &mut Settings) {
+        settings.search_engine = self.search_engine.clone();
+        settings.ui_scale = self.ui_scale;
+        settings.compact_mode = self.compact_mode;
+        settings.show_scrollbars = self.show_scrollbars;
+        settings.show_tutorial = self.show_tutorial;
+        settings.block_trackers = self.block_trackers;
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct HistoryEntry {
@@ -303,4 +391,24 @@ pub fn unix_now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn silent_settings() {
+        let dir = std::env::temp_dir().join(format!("tern-silent-settings-{:x}", crate::tools::random_u64()));
+        let normal = Settings { ui_scale: 1.25, search_engine: "google".into(), ..Settings::default() };
+        let mut silent = SilentSettings::load(&dir, &normal);
+        assert_eq!((silent.ui_scale, silent.search_engine.as_str(), silent.allow_downloads), (1.25, "duckduckgo", false));
+        assert!(silent.set("allow_downloads", &json!(true)) && silent.set("ui_scale", &json!(9)));
+        assert!(!silent.set("nonsense", &json!(true)) && !silent.set("disguise", &json!("maybe")));
+        assert_eq!((silent.ui_scale, silent.disguise), (1.5, true));
+        silent.store(&dir).unwrap();
+        assert_eq!(SilentSettings::load(&dir, &Settings::default()), silent);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

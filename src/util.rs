@@ -17,6 +17,9 @@ pub const INTERNAL_URLS: [&str; 11] = [
     SHORTCUTS_URL, PRIVACY_URL, TUTORIAL_URL,
 ];
 
+/// The built-in pages of Silent Tern. The others belong to things it does not have.
+pub const SILENT_URLS: [&str; 5] = [START_URL, SETTINGS_URL, TUTORIAL_URL, DOWNLOADS_URL, MEMORY_URL];
+
 /// WebView2 cannot load custom schemes, so tern://start is served as http://ternui.start/ by a
 /// handler inside the app. Nothing goes over the network.
 pub const PAGE_SCHEME: &str = "ternui";

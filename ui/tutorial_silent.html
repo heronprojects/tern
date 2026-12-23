@@ -1,0 +1,78 @@
+    <section id="welcome" data-icon="&#xE727;">
+      <h2>Welcome to Silent Tern</h2>
+      <p>A separate window that goes through the Tor network and forgets everything when you close it.</p>
+      <div class="card tut"><ul>
+        <li>Wait until the bar at the bottom says <b>Tor connected</b>. Until then nothing is sent.</li>
+        <li>Websites see the address of a Tor exit, not yours. Pages load slower than usual.</li>
+        <li>If you sign in somewhere, that website still knows who you are.</li>
+        <li><button class="btn" data-nav="tern://start">Start page</button> <button class="btn" data-nav="tern://settings">Silent Tern settings</button></li>
+      </ul></div>
+    </section>
+    <section id="saved" data-icon="&#xE74D;">
+      <h2>What is kept and what is not</h2>
+      <p>Closing the window deletes the whole profile.</p>
+      <div class="card tut"><ul>
+        <li>Never kept: history, cookies, website storage, open tabs, the download list.</li>
+        <li>Kept: the settings of Silent Tern and your website exceptions, because you set them on purpose. Files you download stay too.</li>
+        <li>Not available here: bookmarks, shortcuts, passwords, profiles and the assistant. They belong to normal Tern.</li>
+      </ul></div>
+    </section>
+    <section id="identity" data-icon="&#xE7F4;">
+      <h2>Made-up PC and new identity</h2>
+      <p>So websites cannot connect two visits.</p>
+      <div class="card tut"><ul>
+        <li>At every start websites get to see another invented Windows PC. The start page shows which one.</li>
+        <li><b>New identity</b> in the main menu (<b>&#x2026;</b>) closes all tabs and starts over with another one.</li>
+        <li>Some websites do not accept the invented values. You can switch the made-up PC off; they then see your real graphics card, screen and processor count, but not your IP address.</li>
+        <li><button class="btn" data-nav="tern://settings#connection">Connection settings</button></li>
+      </ul></div>
+    </section>
+    <section id="checks" data-icon="&#xE72C;">
+      <h2>A security check that never ends</h2>
+      <p>Many websites distrust Tor. Try these steps in order.</p>
+      <div class="card tut"><ol>
+        <li>Click the lock left of the address and choose <b>New Tor route for this website</b>. It gets another Tor exit, the others keep theirs.</li>
+        <li>Switch off the made-up PC in the settings and start a new identity.</li>
+        <li>If the website blocks Tor completely, add it to the website exceptions. It then sees your real IP address.</li>
+      </ol><p>Silent Tern notices when a check keeps repeating and offers this by itself. You still answer the check yourself.</p></div>
+    </section>
+    <section id="exceptions" data-icon="&#xE7BA;">
+      <h2>Website exceptions</h2>
+      <p>For websites that do not work through Tor.</p>
+      <div class="card tut"><ul>
+        <li>Add a domain in the settings, or choose <b>Add to Website Exceptions</b> in the menu left of the address.</li>
+        <li class="warn">An enabled exception uses your normal connection. That website sees your real IP address.</li>
+        <li>All other websites keep using Tor. The bar at the bottom says <b>Normal connection, not Tor</b> while you are on an exception.</li>
+        <li><button class="btn" data-nav="tern://settings#exceptions">Website exceptions</button></li>
+      </ul></div>
+    </section>
+    <section id="downloads" data-icon="&#xE896;">
+      <h2>Downloads</h2>
+      <p>Blocked until you allow them.</p>
+      <div class="card tut"><ul>
+        <li>Allowed downloads come through Tor and are listed under <kbd>__K_downloads__</kbd> until you close the window.</li>
+        <li>Be careful with documents and programs: once opened, they can connect to the internet without Tor.</li>
+        <li><button class="btn" data-nav="tern://settings#downloads">Download settings</button></li>
+      </ul></div>
+    </section>
+    <section id="off" data-icon="&#xE72E;">
+      <h2>Always switched off</h2>
+      <p>These would give you away.</p>
+      <div class="card tut"><ul>
+        <li>Camera, microphone, location, notifications and every other permission.</li>
+        <li>Direct connections of websites to your PC (WebRTC).</li>
+        <li>Unencrypted websites, except onion sites, which are encrypted by Tor itself.</li>
+      </ul></div>
+    </section>
+    <section id="devtools" data-icon="&#xE943;">
+      <h2>Developer tools</h2>
+      <p>The same as in normal Tern.</p>
+      <div class="card tut"><p><kbd>__K_devtools__</kbd>, or right-click a page and choose <b>Inspect</b>. More is in the main menu.</p></div>
+    </section>
+    <section id="keys" data-icon="&#xE765;">
+      <h2>Keyboard shortcuts</h2>
+      <p>They come from normal Tern. Those for bookmarks, shortcuts and the assistant do nothing here.</p>
+      <div class="card"><table class="keys"><tbody id="key-rows"></tbody></table></div>
+    </section>
+    <div class="empty hidden" id="nothing">Nothing in the tutorial matches.</div>
+    <p class="mut-note">Silent Tern opens this page at every start. <button class="btn" data-nav="tern://settings#look">Turn that off</button></p>

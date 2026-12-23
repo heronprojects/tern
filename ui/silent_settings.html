@@ -1,0 +1,169 @@
+<div class="layout">
+  <nav class="side">
+    <div class="title"><span class="ic">&#xE713;</span>Silent Tern</div>
+    <button class="nav on" data-sec="connection"><span class="ic">&#xE774;</span>Connection</button>
+    <button class="nav" data-sec="exceptions"><span class="ic">&#xE7BA;</span>Website Exceptions</button>
+    <button class="nav" data-sec="privacy"><span class="ic">&#xE72E;</span>Privacy</button>
+    <button class="nav" data-sec="downloads"><span class="ic">&#xE896;</span>Downloads</button>
+    <button class="nav" data-sec="look"><span class="ic">&#xE790;</span>Look and start</button>
+    <div class="path">These settings only belong to Silent Tern. They are kept; what you browse is not.</div>
+  </nav>
+  <main><div class="inner">
+    <section id="connection">
+      <h2>Connection</h2>
+      <p id="tor"></p>
+      <div class="card">
+        <div class="set"><div class="txt"><label>New identity</label><small>Closes every tab here and starts again with an empty profile, another made-up PC and new Tor routes.</small></div>
+          <div class="ctl"><button class="btn primary" data-do="identity">New identity</button></div></div>
+        <div class="set"><div class="txt"><label for="disguise">Made-up PC</label><small>Websites see an invented Windows PC. Turn it off if websites keep repeating their security check: some do not accept the invented values. They then see your real graphics card, screen and processor count, but still not your IP address. Applies with the next identity.</small></div>
+          <div class="ctl"><input id="disguise" type="checkbox"></div></div>
+      </div>
+      <div class="note">Stuck in a security check? Open the menu left of the address and choose <b>New Tor route for this website</b>.
+        Some websites block Tor completely; then only a website exception helps.</div>
+    </section>
+
+    <section id="exceptions">
+      <h2>Website Exceptions</h2>
+      <p>Every website uses Tor. Websites that do not work that way can use your normal internet connection instead.
+        <span class="warn">An enabled exception shows your real public IP address to that website.</span></p>
+      <div class="card" id="ex-list"></div>
+      <div class="under"><button class="btn primary" data-do="ex-add">Add website</button></div>
+    </section>
+
+    <section id="privacy">
+      <h2>Privacy</h2>
+      <p id="session"></p>
+      <div class="card">
+        <div class="set"><div class="txt"><label for="block_trackers">Block common trackers</label><small>Stops page scripts from contacting well-known ad and analytics hosts.</small></div>
+          <div class="ctl"><input id="block_trackers" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label>Website data of this session</label><small>Cookies, storage and cache. It is deleted anyway when you close Silent Tern.</small></div>
+          <div class="ctl"><button class="btn danger" data-do="clear" data-sure="Clear and sign out?">Delete now</button></div></div>
+      </div>
+    </section>
+
+    <section id="downloads">
+      <h2>Downloads</h2>
+      <p>Off by default, because a file stays on your PC after Silent Tern is closed.</p>
+      <div class="card">
+        <div class="set"><div class="txt"><label for="allow_downloads">Allow downloads</label><small>They come through Tor. The list is forgotten when you close Silent Tern, the files are not. Opening a file can start programs that connect without Tor.</small></div>
+          <div class="ctl"><input id="allow_downloads" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label>Download location</label><small id="dl-dir"></small><small id="dl-problem"></small><small>The same folder as in normal Tern.</small></div>
+          <div class="ctl"><button class="btn" data-do="dl-choose">Change</button><button class="btn" id="dl-reset" data-do="dl-reset">Restore default</button></div></div>
+      </div>
+    </section>
+
+    <section id="look">
+      <h2>Look and start</h2>
+      <p>Keyboard shortcuts and the font come from normal Tern.</p>
+      <div class="card">
+        <div class="set"><div class="txt"><label for="search_engine">Search engine</label><small>Both work through Tor.</small></div>
+          <div class="ctl"><select id="search_engine"><option value="duckduckgo">DuckDuckGo</option><option value="brave">Brave Search</option></select></div></div>
+        <div class="set"><div class="txt"><label for="ui_scale">Interface scale</label><small>From 0.75 to 1.5.</small></div>
+          <div class="ctl"><input id="ui_scale" type="number" min="0.75" max="1.5" step="0.05"></div></div>
+        <div class="set"><div class="txt"><label for="compact_mode">Compact mode</label></div><div class="ctl"><input id="compact_mode" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label for="show_scrollbars">Show scrollbars</label></div><div class="ctl"><input id="show_scrollbars" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label for="show_tutorial">Open the tutorial on startup</label><small>It is always at tern://tutorial.</small></div>
+          <div class="ctl"><input id="show_tutorial" type="checkbox"></div></div>
+      </div>
+    </section>
+  </div></main>
+</div>
+<style>main { padding-bottom: 40vh; }</style>
+<script>
+(function () {
+  "use strict";
+  __BASE_JS__
+  __DIALOG_JS__
+  var $ = function (id) { return document.getElementById(id); };
+  var FIELDS = ["disguise", "block_trackers", "allow_downloads", "search_engine", "ui_scale", "compact_mode", "show_scrollbars", "show_tutorial"];
+  var D = null;
+
+  window.ternTor = function (t) {
+    if (t) $("tor").textContent = t.detail + (t.phase === "connect" || t.phase === "download" ? " " + t.progress + "%" : "");
+  };
+  window.ternData = function (next) {
+    if (next.sites) {
+      var cookies = next.sites.reduce(function (n, s) { return n + s.cookies; }, 0);
+      $("session").textContent = "This session: " + D.blocked + " tracker requests blocked, " + cookies + (cookies === 1 ? " cookie" : " cookies") + " from " +
+        next.sites.length + (next.sites.length === 1 ? " website." : " websites.");
+      return;
+    }
+    var first = !D;
+    D = next;
+    ternTor(D.tor);
+    FIELDS.forEach(function (f) {
+      var el = $(f);
+      if (el.type === "checkbox") el.checked = !!D.settings[f]; else if (document.activeElement !== el) el.value = D.settings[f];
+    });
+    $("dl-dir").textContent = D.download_dir;
+    $("dl-problem").textContent = D.download_problem || "";
+    $("dl-reset").disabled = D.download_dir === D.download_default;
+    $("ex-list").innerHTML = D.exceptions.length ? D.exceptions.map(function (x, i) {
+      return '<div class="set"><div class="txt"><label>' + esc(x.domain) + "</label><small>" +
+        (x.subdomains ? "With all subdomains" : "Only this exact domain") + " \u00b7 " +
+        (x.enabled ? '<span class="warn">Normal connection: sees your real IP address</span>' : "Uses Tor (exception is off)") +
+        '</small></div><div class="ctl"><label class="onoff"><input type="checkbox" data-ex="' + i + '"' + (x.enabled ? " checked" : "") +
+        '> Enabled</label><button class="btn" data-do="ex-edit" data-id="' + i + '">Edit</button>' +
+        '<button class="btn danger" data-do="ex-delete" data-id="' + i + '" data-sure="Remove?">Remove</button></div></div>';
+    }).join("") : '<div class="none">No exceptions. Every website uses Tor.</div>';
+    if (first) jump();
+  };
+
+  function toggle(id, label, on, note) {
+    return '<label class="dlg-check"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "") + "><span>" + label +
+      (note ? "<small>" + note + "</small>" : "") + "</span></label>";
+  }
+  function exceptionDialog(x) {
+    dialog(x ? "Edit website exception" : "Add website", '<label class="dlg-field">Website domain or address' +
+      '<input type="text" id="x-domain" spellcheck="false" placeholder="example.com" value="' + esc(x ? x.domain : "") + '"></label>' +
+      toggle("x-sub", "Include subdomains", !x || x.subdomains, "Also www.example.com, login.example.com and so on. Never other websites.") +
+      toggle("x-on", "Enable exception", !x || x.enabled, "") +
+      '<p class="warn">An enabled exception sends this website around Tor, over your normal internet connection. ' +
+      "The website sees your real public IP address, and your internet provider can see that you visit it. " +
+      "This also applies when other pages load something from this domain.</p>",
+      x ? "Save" : "Add website", function (f) {
+        var typed = f("x-domain").value.trim(), domain = typed;
+        // The engine asks for international names in this form.
+        if (!/^(?!https?:)[a-z]+:\/\//i.test(typed)) {
+          try { domain = new URL(/^https?:/i.test(typed) ? typed : "https://" + typed).hostname || typed; } catch (_) {}
+        }
+        send({ type: "exception_save", old: x ? x.domain : "", domain: domain, subdomains: f("x-sub").checked, enabled: f("x-on").checked });
+      });
+  }
+
+  actions(document.querySelector("main"), function (what, id) {
+    var x = D.exceptions[Number(id)];
+    if (what === "ex-add") exceptionDialog(null);
+    else if (what === "ex-edit") exceptionDialog(x);
+    else if (what === "ex-delete") send({ type: "exception_delete", domain: x.domain });
+    else if (what === "dl-choose") send({ type: "download_dir_choose" });
+    else if (what === "dl-reset") send({ type: "download_dir_reset" });
+    else if (what === "clear") { send({ type: "silent_clear" }); setTimeout(function () { send({ type: "page_data" }); }, 1500); }
+    else if (what === "identity") {
+      dialog("New identity?", "<p>All tabs of Silent Tern are closed, and everything websites know from this session is deleted.</p>", "New identity",
+        function () { send({ type: "new_identity" }); });
+    }
+  });
+  document.querySelector("main").addEventListener("change", function (e) {
+    var t = e.target;
+    if (t.hasAttribute("data-ex")) {
+      var x = D.exceptions[Number(t.getAttribute("data-ex"))];
+      send({ type: "exception_save", old: x.domain, domain: x.domain, subdomains: x.subdomains, enabled: t.checked });
+    } else if (FIELDS.indexOf(t.id) !== -1) {
+      send({ type: "silent_set", key: t.id, value: t.type === "checkbox" ? t.checked : t.type === "number" ? parseFloat(t.value) || 1 : t.value });
+    }
+  });
+
+  var navs = Array.prototype.slice.call(document.querySelectorAll("button.nav"));
+  navs.forEach(function (b) { b.addEventListener("click", function () { $(b.getAttribute("data-sec")).scrollIntoView({ block: "start" }); }); });
+  function sync() {
+    var now = navs[0];
+    navs.forEach(function (b) { if ($(b.getAttribute("data-sec")).getBoundingClientRect().top < 120) now = b; });
+    navs.forEach(function (b) { b.classList.toggle("on", b === now); });
+  }
+  window.addEventListener("scroll", sync, { passive: true });
+  function jump() { var el = location.hash.length > 1 && $(location.hash.slice(1)); if (el) el.scrollIntoView({ block: "start" }); }
+  window.addEventListener("hashchange", jump);
+  send({ type: "page_data" });
+})();
+</script>

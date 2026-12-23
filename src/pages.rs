@@ -17,6 +17,8 @@ pub struct PageContext<'a> {
     pub font_family: &'a str,
     pub ui_scale: f64,
     pub compact: bool,
+    /// Black and white, for Silent Tern.
+    pub silent: bool,
 }
 
 const DARK_VARS: &str = r#"
@@ -266,11 +268,23 @@ pub fn privacy_page(ctx: &PageContext<'_>) -> String {
     live_page(ctx, "Privacy", include_str!("../ui/privacy.html"))
 }
 
+pub fn silent_settings_page(ctx: &PageContext<'_>) -> String {
+    let body = include_str!("../ui/silent_settings.html");
+    page(ctx, "Settings", SETTINGS_CSS, &body.replace("__BASE_JS__", BASE_JS).replace("__DIALOG_JS__", DIALOG_JS))
+}
+
 /// The tutorial shows the shortcuts as they are set right now.
+/// Silent Tern has its own topics in the same frame.
 pub fn tutorial_page(ctx: &PageContext<'_>, settings: &Settings) -> String {
     let combo = |action: &str| pretty_keys(settings.keybindings.get(action).map_or("", String::as_str));
     let keys: Vec<_> = KEY_ACTIONS.iter().map(|(id, label)| json!({ "label": label, "combo": combo(id) })).collect();
-    let mut body = include_str!("../ui/tutorial.html").replace("__BASE_JS__", BASE_JS).replace("__KEYS__", &script_json(&keys));
+    let frame = include_str!("../ui/tutorial.html");
+    let topics = frame.split_once("<!-- topics -->").and_then(|(before, rest)| Some((before, rest.split_once("<!-- /topics -->")?)));
+    let mut body = match topics.filter(|_| ctx.silent) {
+        Some((before, (_, after))) => [before, include_str!("../ui/tutorial_silent.html"), after].concat(),
+        None => frame.to_string(),
+    };
+    body = body.replace("__BASE_JS__", BASE_JS).replace("__KEYS__", &script_json(&keys));
     for (id, _) in KEY_ACTIONS {
         body = body.replace(&format!("__K_{id}__"), &html_escape(&combo(id)));
     }
@@ -289,8 +303,9 @@ fn font_stack(font_family: &str) -> String {
 fn style(ctx: &PageContext<'_>) -> String {
     let scale = ctx.ui_scale.clamp(0.75, 1.5);
     format!(
-        ":root {{{}}}\n{}",
+        ":root {{{}{}}}\n{}",
         if ctx.dark { DARK_VARS } else { LIGHT_VARS },
+        if ctx.silent { SILENT_VARS } else { "" },
         BASE_CSS
             .replace("__SCALE__", &format!("{scale}"))
             .replace("__FONT__", &font_stack(ctx.font_family))
@@ -490,12 +505,13 @@ pub fn start_page(
 // Silent Tern
 // --------------------------------------------------------------------------------------
 
-const SILENT_CSS: &str = r#"
-  :root {
+const SILENT_VARS: &str = r#"
     --bg: #0c0c0c; --surface: #151515; --surface-2: #1c1c1c; --line: #333333; --line-soft: #242424;
-    --text: #f2f2f2; --muted: #a0a0a0; --faint: #6c6c6c; --field: #000000; --field-border: #4a4a4a;
+    --text: #f2f2f2; --muted: #a0a0a0; --faint: #7a7a7a; --field: #000000; --field-border: #4a4a4a;
     --accent: #f2f2f2; --accent-soft: rgba(255, 255, 255, 0.14); --accent-text: #000000; --link: #f2f2f2;
-  }
+"#;
+
+const SILENT_CSS: &str = r#"
   .center { width: 640px; max-width: calc(100% - 48px); margin: 0 auto; padding: 12vh 0 40px; }
   .brand { display: flex; align-items: center; gap: 16px; margin-bottom: 26px; }
   .brand img { width: 52px; height: 52px; }
@@ -518,6 +534,7 @@ const SILENT_CSS: &str = r#"
   ul { margin: 0; padding: 0; list-style: none; }
   li { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
   .foot { margin-top: 26px; color: var(--faint); line-height: 1.6; }
+  .foot a { color: var(--text); text-decoration: underline; cursor: default; }
   .direct { margin: 26px 0 0; padding: 10px 14px; border: 1px solid var(--text); overflow-wrap: anywhere; }
 "#;
 
@@ -552,13 +569,14 @@ pub fn silent_page(
     <div><h2>Switched off here</h2><ul>
       <li>History, bookmarks, cookies after closing</li>
       <li>Camera, microphone, location, notifications</li>
-      <li>Downloads and unencrypted websites</li>
-      <li>Settings and Tern Assistant</li>
+      <li>Unencrypted websites, and downloads until you allow them</li>
+      <li>Bookmarks, passwords and Tern Assistant</li>
     </ul></div>
   </div>
   __EXCEPTIONS__
   <div class="foot">Your real IP address is hidden by the Tor network, so pages load slower and some sites show extra checks.
-    If you log in somewhere, that site still knows who you are. You get a new identity every time you open Silent Tern.</div>
+    If you log in somewhere, that site still knows who you are. You get a new identity every time you open Silent Tern.
+    <br><a data-nav="tern://settings">Settings</a> &nbsp; <a data-nav="tern://tutorial">Tutorial</a></div>
 </div>
 <script>
 (function () {
@@ -574,6 +592,9 @@ pub fn silent_page(
     document.getElementById("bar").style.display = t.phase === "error" ? "none" : "";
   };
   window.ternTor(__TOR__);
+  document.querySelectorAll("[data-nav]").forEach(function (a) {
+    a.addEventListener("click", function () { open(a.getAttribute("data-nav"), false); });
+  });
   var input = document.getElementById("q");
   input.addEventListener("keydown", function (e) {
     var v = input.value.trim();
@@ -823,16 +844,13 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
 
     <section id="silent">
       <h2>Silent Tern</h2>
-      <p>The window that browses through Tor and keeps nothing.</p>
+      <p>The window that browses through Tor and keeps nothing. This window closes when it opens.</p>
       <div class="card">
-        <div class="set"><div class="txt"><label>Open Silent Tern</label><small>This window closes when it opens.</small></div>
+        <div class="set"><div class="txt"><label>Open Silent Tern</label></div>
           <div class="ctl"><button class="btn" data-do="silent">Open</button></div></div>
+        <div class="set"><div class="txt"><label>Silent Tern settings</label><small>Website exceptions, made-up PC, downloads and more are in Silent Tern itself.</small></div>
+          <div class="ctl"><button class="btn" data-do="silent-settings">Open in Silent Tern</button></div></div>
       </div>
-      <h3 id="exceptions">Website Exceptions</h3>
-      <p>Every website in Silent Tern uses Tor. Websites that do not work that way can use your normal internet connection instead.
-        <span class="warn">An enabled exception shows your real public IP address to that website.</span></p>
-      <div class="card" id="ex-list"></div>
-      <div class="under"><button class="btn primary" data-do="ex-add">Add website</button></div>
     </section>
 
     <section id="profiles">
@@ -1506,7 +1524,9 @@ mod tests {
                 font_family: "",
                 ui_scale: 1.0,
                 compact: false,
+                silent: false,
             };
+            let quiet = PageContext { silent: true, dark, icon_url: ctx.icon_url, font_family: "", ui_scale: 1.0, compact: false };
             let tag = if dark { "dark" } else { "light" };
             let pages = [
                 ("start", start_page(&ctx, "duckduckgo", &bookmarks, &shortcuts)),
@@ -1515,6 +1535,8 @@ mod tests {
                 ("shortcuts", shortcuts_page(&ctx)),
                 ("privacy", privacy_page(&ctx)),
                 ("tutorial", tutorial_page(&ctx, &settings)),
+                ("silent-tutorial", tutorial_page(&quiet, &settings)),
+                ("silent-settings", silent_settings_page(&quiet)),
                 ("settings", settings_page(&ctx, &settings, "C:\\tern")),
                 ("history", history_page(&ctx, &history)),
                 ("bookmarks", bookmarks_page(&ctx, &bookmarks)),
@@ -1541,7 +1563,7 @@ mod tests {
                 ),
                 (
                     "silent",
-                    silent_page(&ctx, "brave", &[("System", "Linux".into())], &json!({ "phase": "connect", "progress": 5, "detail": "x" }), &["example.com"]),
+                    silent_page(&quiet, "brave", &[("System", "Linux".into())], &json!({ "phase": "connect", "progress": 5, "detail": "x" }), &["example.com"]),
                 ),
             ];
             for (name, html) in pages {

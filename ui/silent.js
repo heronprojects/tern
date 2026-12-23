@@ -6,6 +6,13 @@
   // Workers have no document, and touching their location this early crashes the engine.
   if (g.document && /^http:\/\/ternui\./.test(g.location.href)) return;
 
+  if (P.plain) {
+    // The made-up PC is off. Only the ways around the proxy stay closed.
+    ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate",
+      "WebTransport"].forEach(function (name) { try { delete g[name]; } catch (_) {} });
+    return;
+  }
+
   // Replaced functions keep looking native.
   var names = new WeakMap();
   var realToString = Function.prototype.toString;

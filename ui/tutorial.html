@@ -6,6 +6,7 @@
     <div class="path" id="progress"></div>
   </nav>
   <main><div class="inner" id="all">
+<!-- topics -->
     <section id="welcome" data-icon="&#xE80F;">
       <h2>Welcome to Tern</h2>
       <p>A small, keyboard-first browser. Pick a topic on the left, search, or just read on. Buttons open the real thing.</p>
@@ -109,19 +110,8 @@
       <div class="card tut"><ul>
         <li><kbd>__K_silent__</kbd> opens it; the normal window closes. The first time, Tor is downloaded.</li>
         <li>Websites see the address of a Tor exit and a made-up PC. There is a new identity at every start.</li>
-        <li>Downloads, camera, microphone, location and notifications are switched off there.</li>
-        <li>Pages load slower. If you sign in somewhere, that website still knows who you are.</li>
-      </ul></div>
-    </section>
-    <section id="exceptions" data-icon="&#xE7BA;">
-      <h2>Silent Tern: website exceptions</h2>
-      <p>For websites that do not work through Tor.</p>
-      <div class="card tut"><ul>
-        <li>In <b>Settings &#x2192; Silent Tern &#x2192; Website Exceptions</b>, add a domain and choose if its subdomains are included.</li>
-        <li class="warn">An enabled exception uses your normal connection. That website sees your real IP address.</li>
-        <li>All other websites keep using Tor, also the ones a page loads things from. The bar at the bottom says <b>Normal connection, not Tor</b> while you are on an exception.</li>
-        <li>If a website keeps repeating its security check through Tor, Silent Tern offers to add it. Tern does not solve such checks for you.</li>
-        <li><button class="btn" data-nav="tern://settings#exceptions">Website exceptions</button></li>
+        <li>It has its own settings and its own tutorial, which opens with it.</li>
+        <li><button class="btn" data-silent>Open the Silent Tern settings</button></li>
       </ul></div>
     </section>
     <section id="assistant" data-icon="&#xE8F2;">
@@ -161,6 +151,7 @@
     </section>
     <div class="empty hidden" id="nothing">Nothing in the tutorial matches.</div>
     <p class="mut-note">Tern opens this page at every start. <button class="btn" data-nav="tern://settings#search">Turn that off</button></p>
+<!-- /topics -->
   </div></main>
 </div>
 <style>
@@ -231,6 +222,7 @@
   }
   window.addEventListener("scroll", sync, { passive: true });
   document.addEventListener("click", function (e) {
+    if (e.target.closest("[data-silent]")) send({ type: "silent_settings" });
     var b = e.target.closest("[data-nav]");
     if (b) open(b.getAttribute("data-nav"), true);
   });

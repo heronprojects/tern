@@ -30,9 +30,12 @@ from your normal Tern:
 - Every connection goes through **Tor**, nothing else.
 - It starts with a **throwaway profile** and deletes it when it closes.
 - On every start it puts on a **new fake computer identity** (screen, graphics card, processor,
-  memory, language, ...), so websites cannot connect two visits to the same machine.
-- It blocks downloads, permissions and tracking, and it only opens encrypted sites.
-- Nothing is saved: no history, no cookies, no passwords, no assistant.
+  memory, time zone, ...), so websites cannot connect two visits to the same machine.
+- Every website gets **its own Tor route**, shared with everything it loads. You can ask for a new one.
+- It blocks permissions and tracking, it only opens encrypted sites, and downloads are off until you
+  allow them.
+- Nothing you browse is saved: no history, no cookies, no passwords, no assistant. Only its own
+  settings are kept, with the website exceptions you add (those use your normal connection).
 - Anything the assistant opens or searches opens in Silent Tern, never in your normal tabs.
 
 ### Tern Assistant

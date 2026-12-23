@@ -21,7 +21,8 @@ impl TorStatus {
 }
 
 /// Installs Tor if needed and keeps it running on `port` until Tern ends.
-pub fn start(port: u16, private_dir: PathBuf, emit: impl Fn(TorStatus) + Send + 'static) {
+/// `routed`: our router is in front and names a route for every connection.
+pub fn start(port: u16, private_dir: PathBuf, routed: bool, emit: impl Fn(TorStatus) + Send + 'static) {
     std::thread::spawn(move || {
         let tools = tools::tools_dir();
         let installed = tools::install(&TOR, &tools, &|p| {
@@ -35,7 +36,7 @@ pub fn start(port: u16, private_dir: PathBuf, emit: impl Fn(TorStatus) + Send + 
         // than new ones every time. A second window cannot share the folder and uses its own.
         for data in [tools.join("tor-data"), private_dir] {
             emit(TorStatus::new("connect", 0, "Connecting to Tor"));
-            if run(&tools, &data, port, &emit) {
+            if run(&tools, &data, port, routed, &emit) {
                 // It worked and then ended.
                 break;
             }
@@ -45,15 +46,18 @@ pub fn start(port: u16, private_dir: PathBuf, emit: impl Fn(TorStatus) + Send + 
 }
 
 /// Runs until Tor ends. True if the connection was ready at some point.
-fn run(tools: &Path, data: &Path, port: u16, emit: &impl Fn(TorStatus)) -> bool {
+fn run(tools: &Path, data: &Path, port: u16, routed: bool, emit: &impl Fn(TorStatus)) -> bool {
+    // With names, everything of one website shares a route and keeps it while it is in use, like
+    // in Tor Browser. A route per address made a website and its security check see two different
+    // visitors, so the check never ended. Without names, better too many routes than one for all.
+    let isolation = if routed { "KeepAliveIsolateSOCKSAuth" } else { "IsolateDestAddr" };
     let mut command = Command::new(tools.join(TOR.name).join("tor").join("tor.exe"));
     command
         .arg("--ignore-missing-torrc")
         .args(["-f", "none", "--defaults-torrc", "none"])
         .arg("--DataDirectory")
         .arg(data)
-        // Every website gets its own route, so exits cannot connect the dots.
-        .args(["--SocksPort", &format!("127.0.0.1:{port} IsolateDestAddr")])
+        .args(["--SocksPort", &format!("127.0.0.1:{port} {isolation}")])
         .args(["--ClientOnly", "1", "--AvoidDiskWrites", "1", "--SafeLogging", "1"])
         .args(["--__OwningControllerProcess", &std::process::id().to_string()])
         .args(["--Log", "notice stdout"])

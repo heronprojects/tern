@@ -59,10 +59,11 @@ use crate::trail::Trail;
 use crate::util::{
     base64_encode, copy_to_clipboard, from_webview_url, is_internal_url, is_web_url, json_string,
     resolve_url, to_webview_url, BOOKMARKS_URL, BRAND, HISTORY_URL, INTERNAL_URLS, MEMORY_URL, PAGE_SCHEME,
-    DOWNLOADS_URL, PASSWORDS_URL, PRIVACY_URL, SETTINGS_URL, SHORTCUTS_URL, START_URL, TUTORIAL_URL, UPDATE_URL,
+    DOWNLOADS_URL, PASSWORDS_URL, PRIVACY_URL, SETTINGS_URL, SHORTCUTS_URL, SILENT_URLS, START_URL, TUTORIAL_URL, UPDATE_URL,
 };
+use crate::config::SilentSettings;
 use crate::exceptions::Exception;
-use crate::features::More;
+use crate::features::{More, Relaunch};
 use crate::router::Router;
 use crate::view_events::{Keymap, ViewEvent};
 
@@ -631,7 +632,6 @@ enum UserEvent {
     /// `--mcp`: one JSON-RPC line from stdin, and the end of stdin.
     McpLine(String),
     McpEnd,
-    Toast(&'static str),
     /// Login cookies are kept, Tern can end now.
     Quit,
 }
@@ -904,16 +904,16 @@ impl App {
             config::load_settings(&config_dir)
         };
         let (mut history, mut bookmarks) = (Vec::new(), Vec::new());
+        let mut silent_settings = None;
         let profile = match &silent {
             Some((dir, _, _)) => {
-                // Only look and shortcuts are taken over from the normal Tern.
+                // Font and keyboard shortcuts come from the normal Tern, the rest is its own.
+                let own = SilentSettings::load(&config_dir, &settings);
+                own.apply(&mut settings);
+                silent_settings = Some(own);
                 settings.theme = "dark".into();
                 settings.homepage = START_URL.into();
                 settings.restore_session = false;
-                settings.block_trackers = true;
-                if settings.search_engine == "custom" || settings.search_engine == "google" {
-                    settings.search_engine = "duckduckgo".into();
-                }
                 dir.join("webview2")
             }
             None => {
@@ -976,7 +976,9 @@ impl App {
 
         // Every start of the normal browser shows the start page and, if wanted, the tutorial.
         // Tabs of the last session stay; one of these that is already there is used.
-        if silent.is_none() && cli_dir.is_none() {
+        // Silent Tern does the same, unless it was opened for a website.
+        let greet = silent.as_ref().is_none_or(|(_, url, quiet)| url.is_empty() && !quiet);
+        if greet && cli_dir.is_none() {
             let mut ensure = |url: &str| match tabs.iter().find(|tab| tab.url == url) {
                 Some(tab) => tab.id,
                 None => {
@@ -993,7 +995,7 @@ impl App {
         }
 
         let web_context = WebContext::new(Some(profile));
-        let more = More::new(&config_dir, &settings.download_dir, silent.is_some(), cli_dir.is_some());
+        let more = More::new(&config_dir, &settings.download_dir, silent_settings, cli_dir.is_some());
         Self {
             more,
             last_profile: String::new(),
@@ -1073,7 +1075,7 @@ impl App {
     /// the browser engine only knows this one proxy.
     fn start_silent(&mut self, dir: &Path, screen: (u32, u32)) {
         let engine = wry::webview_version().unwrap_or_default();
-        let persona = Persona::random(&engine, screen);
+        let persona = Persona::random(&engine, screen, self.more.silent.disguise);
         let tor_port = tools::free_port();
         // The engine only knows this one address. Without the router there are no exceptions.
         let rules = exceptions::load(&self.config_dir);
@@ -1087,6 +1089,7 @@ impl App {
                 let _ = proxy.send_event(UserEvent::Exceptions(list));
             });
         }
+        let routed = router.is_some();
         self.browser_args = format!("--autoplay-policy=no-user-gesture-required {}", persona.browser_args(port));
         self.silent = Some(Silent {
             persona: Rc::new(persona),
@@ -1094,7 +1097,7 @@ impl App {
             router,
         });
         let proxy = self.proxy.clone();
-        tor::start(tor_port, dir.join("tor"), move |status| {
+        tor::start(tor_port, dir.join("tor"), routed, move |status| {
             let _ = proxy.send_event(UserEvent::Tor(status));
         });
         let proxy = self.proxy.clone();
@@ -1109,7 +1112,7 @@ impl App {
         });
     }
 
-    /// Silent Tern only has its start page and encrypted websites.
+    /// Silent Tern only has its own built-in pages and encrypted websites.
     fn allowed_url(&self, url: &str) -> String {
         if self.silent.is_none() {
             return url.to_string();
@@ -1119,6 +1122,7 @@ impl App {
             // Tor exits could read and change unencrypted pages. Onion sites are always encrypted.
             Some(("http", rest)) if !is_onion(url) => format!("https://{rest}"),
             Some(("http", _)) => url.to_string(),
+            _ if SILENT_URLS.contains(&split_place(url).0.as_str()) => url.to_string(),
             _ => START_URL.to_string(),
         }
     }
@@ -1195,7 +1199,7 @@ impl App {
         let js = format!("window.ternTor && ternTor({})", self.tor_json());
         for tab in &self.tabs {
             if let Some(view) = &tab.view {
-                if tab.waiting || tab.url == START_URL {
+                if tab.waiting || tab.url == START_URL || tab.url == SETTINGS_URL {
                     let _ = view.evaluate_script(&js);
                 }
             }
@@ -1616,8 +1620,12 @@ impl App {
             font_family: &self.settings.font_family,
             ui_scale: self.settings.ui_scale,
             compact: self.settings.compact_mode,
+            silent: self.silent.is_some(),
         };
+        // Also if a website asks for one of the others by its inner address.
+        let url = if self.silent.is_some() && !SILENT_URLS.contains(&url) { START_URL } else { url };
         match url {
+            SETTINGS_URL if self.silent.is_some() => pages::silent_settings_page(&ctx),
             SETTINGS_URL => pages::settings_page(
                 &ctx,
                 &self.settings,
@@ -1777,6 +1785,7 @@ impl App {
             "prompt": self.prompt_json(),
             "direct": active_tab.is_some_and(|tab| self.is_direct(&tab.url)),
             "downloads": self.more.hub.borrow().active(),
+            "downloads_on": self.more.hub.borrow().allowed,
             "profile": self.last_profile,
             "layout": {
                 "assistant_w": self.assistant_width(),
@@ -1912,17 +1921,13 @@ impl App {
         if let Some(environment) = environment {
             builder = builder.with_environment(environment);
         }
+        let router = self.silent.as_ref().and_then(|silent| silent.router.clone());
         if let Some(persona) = &silent {
-            let proxy_toast = self.proxy.clone();
             builder = builder
                 .with_incognito(true)
                 .with_general_autofill_enabled(false)
                 .with_initialization_script(persona.script())
-                .with_permission_handler(|_| PermissionResponse::Deny)
-                .with_download_started_handler(move |_, _| {
-                    let _ = proxy_toast.send_event(UserEvent::Toast("Downloads are blocked in Silent Tern"));
-                    false
-                });
+                .with_permission_handler(|_| PermissionResponse::Deny);
         }
         // A silent view must not load anything before its disguise is complete.
         let first_url = if is_silent { "about:blank".to_string() } else { address };
@@ -1970,6 +1975,10 @@ impl App {
                         let _ = proxy_http.send_event(UserEvent::View { tab: tab_id, event });
                     }
                     return false;
+                }
+                if let Some(router) = router.as_ref().filter(|_| !internal && is_web_url(&url)) {
+                    // Before the first request, so it already takes the route of this website.
+                    router.visit(&exceptions::host_of(&url));
                 }
                 let _ = proxy_nav.send_event(UserEvent::Load { tab: tab_id, started: !internal });
                 true
@@ -2086,6 +2095,7 @@ impl App {
         let Some(idx) = self.active_index() else {
             return;
         };
+        self.route_active();
         self.wake(idx);
         if self.tabs[idx].view.is_none() {
             self.build_content_view(idx);
@@ -4591,7 +4601,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::PageInfo(answer) => self.on_page_info(&answer),
             UserEvent::PageData { tab, data } => {
                 // The page may have changed since it asked.
-                if self.index_of(tab).is_some_and(|idx| self.tabs[idx].url == PRIVACY_URL) {
+                let page = if self.silent.is_some() { SETTINGS_URL } else { PRIVACY_URL };
+                if self.index_of(tab).is_some_and(|idx| self.tabs[idx].url == page) {
                     self.send_page_data(tab, &data);
                 }
             }
@@ -4607,9 +4618,11 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Memory { tab, engine } => self.on_memory(tab, &engine),
             UserEvent::OpenUrl { url, quiet } => {
                 // Take the place of an untouched start page.
-                let unused = self.tabs.len() == 1 && self.tabs[0].url == START_URL;
-                if !url.is_empty() && unused {
-                    self.navigate_tab_input(0, &url);
+                let unused = self.tabs.iter().all(|tab| matches!(tab.url.as_str(), START_URL | TUTORIAL_URL));
+                let start = self.tabs.iter().position(|tab| tab.url == START_URL).filter(|_| unused);
+                if let Some(idx) = start.filter(|_| !url.is_empty()) {
+                    self.switch_to(self.tabs[idx].id);
+                    self.navigate_tab_input(idx, &url);
                 } else {
                     self.new_tab(Some(&url));
                 }
@@ -4644,7 +4657,6 @@ impl ApplicationHandler<UserEvent> for App {
                 self.push_update_ui();
             }
             UserEvent::UpdateDownloaded(result) => self.on_update_downloaded(result, event_loop),
-            UserEvent::Toast(text) => self.toast(text),
             UserEvent::Quit => event_loop.exit(),
         }
     }
@@ -4874,13 +4886,24 @@ fn run(silent: Option<(&Path, String, bool)>, headless: Option<Headless>, mcp: b
     if let Err(err) = event_loop.run_app(&mut app) {
         eprintln!("tern: event loop error: {err}");
     }
-    // Switching profiles: everything is saved, so the other profile can open now.
+    // Another profile or a new identity: everything is saved, so it can open now.
     let (relaunch, cli_dir) = (app.more.relaunch.take(), app.cli_dir.clone());
-    if let Some(profile) = relaunch {
+    if let Some(relaunch) = relaunch {
         drop(app);
-        let started = std::env::current_exe().and_then(|exe| Command::new(exe).env(profiles::ENV, profile).spawn());
-        if let Err(err) = started {
-            window_frame::error_box(&format!("The other profile could not be opened: {err}\n\nPlease start Tern again."));
+        let started = std::env::current_exe().and_then(|exe| {
+            let mut command = Command::new(exe);
+            match relaunch {
+                Relaunch::Profile(profile) => command.env(profiles::ENV, profile),
+                Relaunch::Silent => command
+                    .arg("--silent")
+                    .stdin(Stdio::null())
+                    .env(profiles::ENV, profiles::current(&config::base_dir())),
+            };
+            command.spawn()
+        });
+        match started {
+            Ok(child) => window_frame::allow_foreground(child.id()),
+            Err(err) => window_frame::error_box(&format!("Tern could not open again: {err}\n\nPlease start it yourself.")),
         }
     }
     // The throwaway profile of a CLI / MCP run goes away with the process.

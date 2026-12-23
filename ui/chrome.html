@@ -169,7 +169,10 @@
 
   .tab {
     position: relative;
-    flex: 0 1 220px;
+    /* A real width, not only a flex basis: the strip is as wide as its tabs want to be, and a
+       basis alone made it follow the length of the titles. All shrink alike when it is full. */
+    width: calc(240px * var(--ui-scale));
+    flex: 0 1 auto;
     min-width: 64px;
     display: flex;
     align-items: center;
@@ -779,7 +782,7 @@
     <button class="navbtn ic loud" id="nav-bookmarks" title="Bookmarks" aria-label="Bookmarks">&#xE728;</button>
     <button class="navbtn ic loud" id="nav-history" title="History" aria-label="History">&#xE81C;</button>
     <button class="navbtn ic loud" id="nav-downloads" title="Downloads" aria-label="Downloads">&#xE896;<span id="dl-count"></span></button>
-    <button class="navbtn ic loud" id="nav-settings" title="Settings" aria-label="Settings">&#xE713;</button>
+    <button class="navbtn ic" id="nav-settings" title="Settings" aria-label="Settings">&#xE713;</button>
     <button class="navbtn ic" id="nav-menu" title="Main menu" aria-label="Main menu">&#xE712;</button>
   </div>
 
@@ -1624,6 +1627,7 @@
         return '<button class="as-btn plain" type="button" data-choice="' + i + '">' + esc(c) + "</button>";
       }).join(" "));
     }
+    $("nav-downloads").classList.toggle("loud", !next.downloads_on);
     $("nav-downloads").classList.toggle("busy", next.downloads > 0);
     $("nav-downloads").title = next.downloads > 0 ? "Downloads (" + next.downloads + " running)" : "Downloads";
     $("dl-count").textContent = next.downloads > 0 ? next.downloads : "";
