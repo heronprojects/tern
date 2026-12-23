@@ -281,6 +281,9 @@ const CONTENT_INIT_SCRIPT: &str = r##"
   var ternVeil = null, ternVeilTimer = 0;
   window.__ternVeil = function (on, icon) {
     try {
+      // While the veil is up the scrollbar goes away with it instead of staying bright.
+      var veilRoot = document.documentElement;
+      if (veilRoot) veilRoot.classList.toggle("tern-hidebars", !!on || !window.__ternShowBars);
       if (!ternVeil) {
         ternVeil = document.createElement("div");
         var s = ternVeil.style;
@@ -318,6 +321,29 @@ const CONTENT_INIT_SCRIPT: &str = r##"
       }
     } catch (_) {}
   };
+
+  // Scrollbars stay hidden (the mouse wheel scrolls); Settings can bring them back. The
+  // gutter stays reserved, so turning them on or off does not move the page.
+  window.__ternShowBars = __SHOWBARS__;
+  window.__ternBars = function (show) {
+    try {
+      window.__ternShowBars = !!show;
+      var barsRoot = document.documentElement;
+      if (!barsRoot) return;
+      if (!document.getElementById("tern-bars-style")) {
+        var barsStyle = document.createElement("style");
+        barsStyle.id = "tern-bars-style";
+        barsStyle.textContent = "html.tern-hidebars{scrollbar-width:none !important;scrollbar-gutter:stable}" +
+          "html.tern-hidebars::-webkit-scrollbar{display:none !important}";
+        (document.head || barsRoot).appendChild(barsStyle);
+      }
+      barsRoot.classList.toggle("tern-hidebars", !window.__ternShowBars);
+    } catch (_) {}
+  };
+  window.__ternBars(window.__ternShowBars);
+  if (!document.documentElement) {
+    document.addEventListener("DOMContentLoaded", function () { window.__ternBars(window.__ternShowBars); });
+  }
 
   // While pages slide, scrollbars are hidden; the gutter stays reserved so nothing reflows.
   window.__ternSlide = function (on) {
@@ -1311,6 +1337,7 @@ impl App {
         CONTENT_INIT_SCRIPT
             .replace("__KEYMAP__", &keymap)
             .replace("__BLOCK__", if self.settings.block_trackers { "true" } else { "false" })
+        .replace("__SHOWBARS__", if self.settings.show_scrollbars { "true" } else { "false" })
     }
 
     /// Websites without a background of their own expect white, whatever the browser theme is.
@@ -2944,8 +2971,9 @@ impl App {
         };
         self.update_keymap();
         self.pages_dirty.set(true);
+        let bars = if self.settings.show_scrollbars { "true" } else { "false" };
         let update_js = format!(
-            "window.__ternSetKeymap && window.__ternSetKeymap({keymap_json}); window.__ternSetBlocking && window.__ternSetBlocking({block});"
+            "window.__ternSetKeymap && window.__ternSetKeymap({keymap_json}); window.__ternSetBlocking && window.__ternSetBlocking({block}); window.__ternBars && window.__ternBars({bars});"
         );
         for tab in &self.tabs {
             if let Some(view) = &tab.view {
@@ -3430,6 +3458,14 @@ impl App {
             }
             // A saved login for this page can go straight into its form.
             self.fill_login(&self.tabs[idx]);
+            // The scrollbar setting may have changed since this view was created.
+            if let Some(view) = self.tabs[idx].view.as_ref() {
+                let bars = format!(
+                    "window.__ternBars && window.__ternBars({});",
+                    self.settings.show_scrollbars
+                );
+                let _ = view.evaluate_script(&bars);
+            }
         }
         self.push_state();
     }

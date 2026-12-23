@@ -67,6 +67,8 @@ pub struct Settings {
     pub ui_scale: f64,
     pub compact_mode: bool,
     pub block_trackers: bool,
+    /// Show a scrollbar on pages. Off by default: the mouse wheel scrolls.
+    pub show_scrollbars: bool,
     pub keybindings: BTreeMap<String, String>,
     /// Tern Assistant may read the text of the website in the active tab.
     pub assistant_page_access: bool,
@@ -88,6 +90,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             compact_mode: false,
             block_trackers: true,
+            show_scrollbars: false,
             keybindings: default_keybindings(),
             assistant_page_access: false,
             assistant_asked: false,

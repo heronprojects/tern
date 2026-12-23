@@ -668,6 +668,8 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
           <div class="ctl"><input id="ui_scale" type="number" min="0.75" max="1.5" step="0.05"></div></div>
         <div class="set"><div class="txt"><label for="compact_mode">Compact mode</label><small>Shorter tab, tool and status bars.</small></div>
           <div class="ctl"><input id="compact_mode" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label for="show_scrollbars">Show scrollbars</label><small>Off: pages scroll with the mouse wheel only. Turn on to always see a scrollbar.</small></div>
+          <div class="ctl"><input id="show_scrollbars" type="checkbox"></div></div>
       </div>
     </section>
 
@@ -740,7 +742,7 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
   var S = __SETTINGS__;
   var KEYS = __KEYS__;
   var FIELDS = ["theme", "font_family", "ui_scale", "compact_mode", "search_engine", "custom_search_url",
-    "homepage", "restore_session", "suspend_timeout_secs", "keep_audio_tabs", "block_trackers"];
+    "homepage", "restore_session", "suspend_timeout_secs", "keep_audio_tabs", "block_trackers", "show_scrollbars"];
   var $ = function (id) { return document.getElementById(id); };
   var msg = $("msg");
   var msgTimer = null;

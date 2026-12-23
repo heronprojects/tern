@@ -94,6 +94,8 @@ waiting. The changelog is shown on the same page and in [CHANGELOG.md](CHANGELOG
   `tern://bookmarks`, `tern://passwords`, `tern://update`.
 - **Find bar** (Ctrl+F), zoom shown in the status bar, right-click -> Inspect for the WebView2
   developer tools.
+- **Clean pages:** scrollbars are hidden by default (the mouse wheel scrolls); Settings ->
+  Appearance -> "Show scrollbars" turns them back on.
 - **Silent Tern** window with its own taskbar button, tray-free and always separate.
 - Light/dark theme that follows Windows, interface scaling, compact mode.
 

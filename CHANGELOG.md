@@ -2,6 +2,14 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.9
+
+- Scrollbars are now hidden on every page by default: pages scroll with the mouse wheel.
+- New setting "Show scrollbars" (Settings -> Appearance) brings them back at any time.
+- While the window is dragged the scrollbar goes away together with the fading veil.
+- Fixed: scrollbars kept showing during a slide in some pages; the hide is now on the whole
+  page from the first moment it loads.
+
 ## 0.3.8
 
 - The Tern icon shown in the middle of the window while dragging is bigger (84 px).
