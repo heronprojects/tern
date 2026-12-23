@@ -2,6 +2,10 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.11
+
+- The Tern icon in the middle of the window while dragging is bigger again (116 px).
+
 ## 0.3.10
 
 - Fixed: while dragging, the Tern icon in the middle shifted a few pixels to the right (and back

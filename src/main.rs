@@ -289,7 +289,7 @@ const CONTENT_INIT_SCRIPT: &str = r##"
         s.opacity = "0"; s.pointerEvents = "none"; s.backgroundColor = "#242424";
         var pic = document.createElement("img");
         pic.alt = ""; pic.draggable = false;
-        pic.style.width = "84px"; pic.style.height = "84px"; pic.style.opacity = "0.95";
+        pic.style.width = "116px"; pic.style.height = "116px"; pic.style.opacity = "0.95";
         pic.style.transform = "scale(0.92)"; pic.style.transition = "transform 220ms ease";
         ternVeil.appendChild(pic);
         (document.documentElement || document).appendChild(ternVeil);
