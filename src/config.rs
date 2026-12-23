@@ -22,6 +22,9 @@ pub const KEY_ACTIONS: &[(&str, &str)] = &[
     ("fullscreen", "Fullscreen"),
     ("silent", "Open Silent Tern"),
     ("assistant", "Tern Assistant"),
+    ("downloads", "Downloads"),
+    ("add_shortcut", "Add website to shortcuts"),
+    ("devtools", "Developer tools"),
     ("quit", "Quit Tern"),
 ];
 
@@ -46,6 +49,9 @@ pub fn default_keybindings() -> BTreeMap<String, String> {
         ("fullscreen", "f11"),
         ("silent", "ctrl+shift+n"),
         ("assistant", "ctrl+shift+a"),
+        ("downloads", "ctrl+j"),
+        ("add_shortcut", "ctrl+shift+d"),
+        ("devtools", "f12"),
         ("quit", "ctrl+q"),
     ] {
         map.insert(action.to_string(), combo.to_string());
@@ -60,6 +66,9 @@ pub struct Settings {
     pub search_engine: String,
     pub custom_search_url: String,
     pub homepage: String,
+    /// A background tab is frozen after this time. Its page stays as it is. 0 = never.
+    pub sleep_timeout_secs: u64,
+    /// A background tab is unloaded after this time, unless something in it is unsaved. 0 = never.
     pub suspend_timeout_secs: u64,
     pub keep_audio_tabs: bool,
     pub restore_session: bool,
@@ -71,6 +80,10 @@ pub struct Settings {
     pub show_scrollbars: bool,
     /// Tick the "I am human" box of Turnstile / reCAPTCHA / hCaptcha when one appears.
     pub captcha_helper: bool,
+    /// Where downloads are saved.
+    pub download_dir: String,
+    /// Open tern://tutorial at every start.
+    pub show_tutorial: bool,
     pub keybindings: BTreeMap<String, String>,
     /// Tern Assistant may read the text of the website in the active tab.
     pub assistant_page_access: bool,
@@ -85,6 +98,7 @@ impl Default for Settings {
             search_engine: "duckduckgo".to_string(),
             custom_search_url: "https://duckduckgo.com/?q={query}".to_string(),
             homepage: "tern://start".to_string(),
+            sleep_timeout_secs: 60,
             suspend_timeout_secs: 300,
             keep_audio_tabs: true,
             restore_session: true,
@@ -94,6 +108,8 @@ impl Default for Settings {
             block_trackers: true,
             show_scrollbars: false,
             captcha_helper: true,
+            download_dir: crate::downloads::DEFAULT_DIR.to_string(),
+            show_tutorial: true,
             keybindings: default_keybindings(),
             assistant_page_access: false,
             assistant_asked: false,
@@ -120,7 +136,12 @@ impl Settings {
             self.homepage = defaults.homepage;
         }
         self.homepage = current_url(&self.homepage);
+        self.sleep_timeout_secs = self.sleep_timeout_secs.min(86_400);
         self.suspend_timeout_secs = self.suspend_timeout_secs.min(86_400);
+        self.download_dir = self.download_dir.trim().to_string();
+        if self.download_dir.is_empty() {
+            self.download_dir = defaults.download_dir;
+        }
         if !self.ui_scale.is_finite() {
             self.ui_scale = 1.0;
         }
@@ -178,7 +199,14 @@ pub fn current_url(url: &str) -> String {
     }
 }
 
+/// The data folder of the active profile.
 pub fn config_dir() -> PathBuf {
+    let base = base_dir();
+    crate::profiles::dir(&base, crate::profiles::current(&base))
+}
+
+/// The data folder of Tern itself: the first profile, and the list of the others.
+pub fn base_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("TERN_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir);
     }
@@ -194,26 +222,28 @@ pub fn config_dir() -> PathBuf {
     }
 }
 
-fn load_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+pub fn load_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
     match fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
         Err(_) => T::default(),
     }
 }
 
-fn save_json<T: Serialize + ?Sized>(path: &Path, value: &T) {
+pub fn save_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    match serde_json::to_string_pretty(value) {
-        Ok(text) => {
-            // Write a new file and swap it in, so a crash never leaves half a file behind.
-            let temp = path.with_extension("tmp");
-            if let Err(err) = fs::write(&temp, text).and_then(|_| fs::rename(&temp, path)) {
-                eprintln!("tern: failed to write {}: {err}", path.display());
-            }
-        }
-        Err(err) => eprintln!("tern: failed to encode {}: {err}", path.display()),
+    let text = serde_json::to_string_pretty(value).map_err(|err| err.to_string())?;
+    // Write a new file and swap it in, so a crash never leaves half a file behind.
+    let temp = path.with_extension("tmp");
+    fs::write(&temp, text)
+        .and_then(|_| fs::rename(&temp, path))
+        .map_err(|err| format!("Could not save {}: {err}", path.display()))
+}
+
+fn log_error(result: Result<(), String>) {
+    if let Err(err) = result {
+        eprintln!("tern: {err}");
     }
 }
 
@@ -237,7 +267,7 @@ pub fn load_settings(dir: &Path) -> Settings {
 }
 
 pub fn save_settings(dir: &Path, settings: &Settings) {
-    save_json(&settings_path(dir), settings);
+    log_error(save_json(&settings_path(dir), settings));
 }
 
 pub fn load_history(dir: &Path) -> Vec<HistoryEntry> {
@@ -245,7 +275,7 @@ pub fn load_history(dir: &Path) -> Vec<HistoryEntry> {
 }
 
 pub fn save_history(dir: &Path, history: &[HistoryEntry]) {
-    save_json(&history_path(dir), &history);
+    log_error(save_json(&history_path(dir), &history));
 }
 
 pub fn load_bookmarks(dir: &Path) -> Vec<Bookmark> {
@@ -253,7 +283,7 @@ pub fn load_bookmarks(dir: &Path) -> Vec<Bookmark> {
 }
 
 pub fn save_bookmarks(dir: &Path, bookmarks: &[Bookmark]) {
-    save_json(&bookmarks_path(dir), bookmarks);
+    log_error(save_json(&bookmarks_path(dir), bookmarks));
 }
 
 pub fn load_session(dir: &Path) -> SessionFile {
@@ -265,7 +295,7 @@ pub fn load_session(dir: &Path) -> SessionFile {
 }
 
 pub fn save_session(dir: &Path, session: &SessionFile) {
-    save_json(&session_path(dir), session);
+    log_error(save_json(&session_path(dir), session));
 }
 
 pub fn unix_now() -> u64 {

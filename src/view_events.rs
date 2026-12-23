@@ -11,6 +11,7 @@ use webview2_com::{
     DevToolsProtocolEventReceivedEventHandler, GetCookiesCompletedHandler, ContainsFullScreenElementChangedEventHandler,
     FaviconChangedEventHandler, HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, SourceChangedEventHandler,
+    GetProcessExtendedInfosCompletedHandler, NewWindowRequestedEventHandler, TrySuspendCompletedHandler,
     ZoomFactorChangedEventHandler,
 };
 use serde_json::{json, Value};
@@ -21,6 +22,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use wry::{WebView, WebViewExtWindows};
 
+use crate::downloads::Notice;
+use crate::memory::EngineProcess;
 use crate::persona::Persona;
 
 #[derive(Debug)]
@@ -35,6 +38,11 @@ pub enum ViewEvent {
     Favicon(String),
     Fullscreen(bool),
     Zoom(f64),
+    Download(Notice),
+    /// A page wants something the user has not decided yet.
+    Permission { request: u64, origin: String, kind: &'static str },
+    /// A page opens a window; `by_user` after a click or key press.
+    NewWindow { url: String, by_user: bool },
     Action(String),
 }
 
@@ -204,6 +212,43 @@ fn combo(key: u32) -> Option<String> {
     Some(out + &name)
 }
 
+/// Reports every window a page wants to open. wry itself refuses them all and does not tell
+/// whether the user clicked, so the decision is made from this event.
+pub fn attach_new_window(webview: &ICoreWebView2, emit: impl Fn(ViewEvent) + 'static) -> windows_core::Result<()> {
+    let mut token = 0i64;
+    unsafe {
+        webview.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut by_user = BOOL(0);
+                args.IsUserInitiated(&mut by_user)?;
+                let mut url = PWSTR::null();
+                args.Uri(&mut url)?;
+                emit(ViewEvent::NewWindow { url: take_pwstr(url), by_user: by_user.as_bool() });
+                Ok(())
+            })),
+            &mut token,
+        )
+    }
+}
+
+/// The engine's own task manager: every tab, frame and service with its memory and CPU use.
+pub fn open_task_manager(view: &WebView) -> windows_core::Result<()> {
+    unsafe { view.webview().cast::<ICoreWebView2_6>()?.OpenTaskManagerWindow() }
+}
+
+/// Calls a DevTools protocol method; `done` gets the answer as JSON, empty after an error.
+pub fn call_devtools(webview: &ICoreWebView2, method: &str, params: &Value, done: impl FnOnce(String) + 'static) {
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, answer| {
+        done(answer);
+        Ok(())
+    }));
+    let (method, params) = (HSTRING::from(method), HSTRING::from(params.to_string()));
+    if let Err(err) = unsafe { webview.CallDevToolsProtocolMethod(&method, &params, &handler) } {
+        eprintln!("tern: devtools call error: {err}");
+    }
+}
+
 /// Opens the WebView2 developer tools for a tab.
 pub fn open_devtools(view: &WebView) {
     if let Err(err) = unsafe { view.webview().OpenDevToolsWindow() } {
@@ -364,6 +409,87 @@ pub fn move_view(view: &WebView, x: i32, y: i32) {
 /// edge it slides in from.
 pub fn enable_controller(view: &WebView) {
     let _ = unsafe { view.controller().SetIsVisible(true) };
+}
+
+/// Tells the engine that nobody sees this view. It stops drawing and may let go of memory. The
+/// page itself sees the same as in a background tab of any browser.
+pub fn hide_controller(view: &WebView) {
+    let _ = unsafe { view.controller().SetIsVisible(false) };
+}
+
+/// Freezes the page of a hidden view, like a sleeping tab in Edge: nothing in it is lost, and
+/// `enable_controller` wakes it up. The engine refuses while a page is busy, for example with
+/// sound, a call or an unfinished database write; `done` tells whether it agreed.
+pub fn sleep(view: &WebView, done: impl FnOnce(bool) + 'static) {
+    hide_controller(view);
+    let Ok(webview) = view.webview().cast::<ICoreWebView2_3>() else {
+        // A WebView2 Runtime without this feature: hidden is all there is.
+        return done(true);
+    };
+    let handler = TrySuspendCompletedHandler::create(Box::new(move |result, agreed| {
+        done(result.is_ok() && agreed);
+        Ok(())
+    }));
+    if let Err(err) = unsafe { webview.TrySuspend(&handler) } {
+        eprintln!("tern: sleep error: {err}");
+    }
+}
+
+/// The Back/Forward list of the view as JSON, empty if it cannot be read.
+pub fn navigation_history(view: &WebView, done: impl FnOnce(String) + 'static) {
+    call_devtools(&view.webview(), "Page.getNavigationHistory", &json!({}), done);
+}
+
+fn describe_process(info: &ICoreWebView2ProcessInfo) -> windows_core::Result<EngineProcess> {
+    let (mut pid, mut kind) = (0, COREWEBVIEW2_PROCESS_KIND::default());
+    unsafe {
+        info.ProcessId(&mut pid)?;
+        info.Kind(&mut kind)?;
+    }
+    let kind = match kind {
+        COREWEBVIEW2_PROCESS_KIND_BROWSER => "Engine core",
+        COREWEBVIEW2_PROCESS_KIND_RENDERER => "Web pages",
+        COREWEBVIEW2_PROCESS_KIND_GPU => "Graphics",
+        COREWEBVIEW2_PROCESS_KIND_UTILITY => "Engine services (network, storage, audio)",
+        _ => "Other engine process",
+    };
+    Ok(EngineProcess { pid: pid as u32, kind, pages: Vec::new() })
+}
+
+/// All processes of the engine behind `view`, with the pages in them if the runtime knows.
+pub fn processes(view: &WebView, done: impl FnOnce(Vec<EngineProcess>) + 'static) -> windows_core::Result<()> {
+    let env = view.environment();
+    unsafe {
+        let Ok(env13) = env.cast::<ICoreWebView2Environment13>() else {
+            let list = env.cast::<ICoreWebView2Environment8>()?.GetProcessInfos()?;
+            let mut count = 0;
+            list.Count(&mut count)?;
+            done((0..count).filter_map(|i| describe_process(&list.GetValueAtIndex(i).ok()?).ok()).collect());
+            return Ok(());
+        };
+        env13.GetProcessExtendedInfos(&GetProcessExtendedInfosCompletedHandler::create(Box::new(move |_, list| {
+            let mut found = Vec::new();
+            let mut count = 0;
+            if let Some(list) = &list {
+                list.Count(&mut count)?;
+            }
+            for info in (0..count).filter_map(|i| list.as_ref()?.GetValueAtIndex(i).ok()) {
+                let mut process = describe_process(&info.ProcessInfo()?)?;
+                let frames = info.AssociatedFrameInfos()?.GetIterator()?;
+                let mut more = BOOL(0);
+                frames.HasCurrent(&mut more)?;
+                while more.as_bool() {
+                    let mut url = PWSTR::null();
+                    frames.GetCurrent()?.Source(&mut url)?;
+                    process.pages.push(take_pwstr(url));
+                    frames.MoveNext(&mut more)?;
+                }
+                found.push(process);
+            }
+            done(found);
+            Ok(())
+        })))
+    }
 }
 
 /// Shows or hides a page view through its window only (no controller visibility change).

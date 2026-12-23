@@ -1,0 +1,95 @@
+<style>
+  .dl { display: flex; align-items: center; gap: 14px; padding: 11px 12px; border-bottom: 1px solid var(--line-soft); }
+  .dl:last-child { border-bottom: 0; }
+  .dl > .ic { font-size: 18px; color: var(--muted); }
+  .dl .info { flex: 1; min-width: 0; }
+  .dl .info b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dl .info small { display: block; margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; }
+  .dl .info small.path { color: var(--faint); }
+  .dl.failed .state { color: var(--danger); }
+  .dl.done .state { color: var(--ok); }
+  .dl .bar { height: 3px; margin: 6px 0 2px; background: var(--line); }
+  .dl .bar div { height: 100%; background: var(--accent); }
+  .dl .bar.unknown div { width: 100% !important; opacity: 0.35; }
+  .dl .do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .dl .do .btn { height: 26px; padding: 0 10px; }
+  .where { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; color: var(--muted); }
+  .where b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+</style>
+<div class="page">
+  <div class="head">
+    <span class="ic">&#xE896;</span><h1>Downloads</h1><span class="count" id="count"></span><span class="grow"></span>
+    <div class="filter"><span class="ic">&#xE721;</span><input id="filter" type="search" placeholder="Search downloads" spellcheck="false"></div>
+    <button class="btn danger" id="clear">Clear list</button>
+  </div>
+  <div class="where"><span>New files are saved in <b id="dir"></b></span><button class="btn" id="change">Change in Settings</button></div>
+  <div id="out"></div>
+</div>
+<script>
+(function () {
+  "use strict";
+  __BASE_JS__
+  __DIALOG_JS__
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { items: [], dir: "" }, timer = null, shown = "", speeds = {};
+  var NAMES = { active: "Downloading", paused: "Paused", done: "Finished", cancelled: "Cancelled", failed: "Failed" };
+
+  function button(what, id, label, sure, danger) {
+    return '<button class="btn' + (danger ? " danger" : "") + '" data-do="' + what + '" data-id="' + id + '"' +
+      (sure ? ' data-sure="' + sure + '"' : "") + ">" + label + "</button>";
+  }
+  function row(d) {
+    var running = d.state === "active" || d.state === "paused";
+    var pct = d.total ? Math.min(100, d.received / d.total * 100) : 0;
+    var parts = ['<span class="state">' + NAMES[d.state] + (d.detail ? ": " + esc(d.detail) : "") + "</span>"];
+    if (running) parts.push(size(d.received) + (d.total ? " of " + size(d.total) + " (" + Math.floor(pct) + "%)" : ""));
+    else if (d.state === "done") parts.push(size(d.received || d.total));
+    if (d.state === "active" && speeds[d.id] > 0) parts.push(size(speeds[d.id]) + "/s");
+    if (d.state === "done" && !d.exists) parts.push("File was moved or deleted");
+    parts.push(when(d.finished || d.started), esc(hostOf(d.url).slice(0, 80)));
+    var does = "";
+    if (d.state === "active") does += button("pause", d.id, "Pause");
+    if ((d.state === "paused" || d.state === "failed") && d.resumable) does += button("resume", d.id, "Resume");
+    if (running) does += button("cancel", d.id, "Cancel", "", true);
+    if (d.exists) does += button("open", d.id, d.program ? "Run" : "Open", d.program ? "Run this program?" : "");
+    if (!running && !d.resumable && d.state !== "done" && /^https?:/.test(d.url)) does += button("retry", d.id, "Download again");
+    does += button("reveal", d.id, "Show in folder");
+    if (!running) does += button("remove", d.id, "Remove");
+    return '<div class="dl ' + d.state + '"><span class="ic">' + (d.state === "done" ? "\uE8A5" : "\uE896") + '</span><div class="info"><b title="' + esc(d.name) + '">' +
+      esc(d.name) + "</b>" + (running ? '<div class="bar' + (d.total ? "" : " unknown") + '"><div style="width:' + pct.toFixed(1) + '%"></div></div>' : "") +
+      "<small>" + parts.join(" \u00b7 ") + '</small><small class="path">' + esc(d.folder) + '</small></div><div class="do">' + does + "</div></div>";
+  }
+  function render() {
+    var q = $("filter").value.trim().toLowerCase();
+    var list = S.items.filter(function (d) { return !q || (d.name + " " + d.url).toLowerCase().indexOf(q) !== -1; });
+    $("count").textContent = S.items.length + (S.items.length === 1 ? " file" : " files");
+    $("dir").textContent = S.dir;
+    var html = list.length ? '<div class="list">' + list.map(row).join("") + "</div>" :
+      '<div class="empty"><span class="ic">&#xE896;</span>' + (q ? "Nothing matches." : "Files you download show up here.") + "</div>";
+    // A question on a button ("Run this program?") must not vanish while it is asked.
+    if (html !== shown) { shown = html; $("out").innerHTML = html; }
+  }
+  window.ternData = function (next) {
+    var old = {};
+    S.items.forEach(function (d) { old[d.id] = d; });
+    var secs = (Date.now() - (S.at || Date.now())) / 1000;
+    next.items.forEach(function (d) {
+      if (d.state !== "active") delete speeds[d.id];
+      else if (old[d.id] && secs > 0.5) speeds[d.id] = Math.max(0, Math.round((d.received - old[d.id].received) / secs));
+    });
+    if (S.at && secs <= 0.5) next.at = S.at; else next.at = Date.now();
+    S = next;
+    render();
+    // Only asks again while something is moving.
+    clearTimeout(timer);
+    if (S.items.some(function (d) { return d.state === "active"; })) timer = setTimeout(ask, 1000);
+  };
+  function ask() { if (!document.hidden) send({ type: "page_data" }); }
+  document.addEventListener("visibilitychange", ask);
+  actions($("out"), function (what, id) { send({ type: "download_action", id: Number(id), action: what }); });
+  $("filter").addEventListener("input", render);
+  $("change").addEventListener("click", function () { open("tern://settings#downloads", false); });
+  confirmClick($("clear"), "Click again. Files stay.", function () { send({ type: "download_clear" }); });
+  ask();
+})();
+</script>

@@ -2,13 +2,23 @@
 
 mod assistant;
 mod config;
+mod downloads;
+mod exceptions;
+mod features;
 mod icon;
+mod memory;
 mod native_menu;
 mod pages;
 mod passwords;
+mod permissions;
 mod persona;
+mod privacy;
+mod profiles;
+mod router;
+mod shortcuts;
 mod tools;
 mod tor;
+mod trail;
 mod update;
 mod util;
 mod view_events;
@@ -45,11 +55,15 @@ use crate::assistant::Action;
 use crate::pages::PageContext;
 use crate::persona::Persona;
 use crate::tor::TorStatus;
+use crate::trail::Trail;
 use crate::util::{
     base64_encode, copy_to_clipboard, from_webview_url, is_internal_url, is_web_url, json_string,
-    resolve_url, to_webview_url, BOOKMARKS_URL, BRAND, HISTORY_URL, INTERNAL_URLS, PAGE_SCHEME,
-    PASSWORDS_URL, SETTINGS_URL, START_URL, UPDATE_URL,
+    resolve_url, to_webview_url, BOOKMARKS_URL, BRAND, HISTORY_URL, INTERNAL_URLS, MEMORY_URL, PAGE_SCHEME,
+    DOWNLOADS_URL, PASSWORDS_URL, PRIVACY_URL, SETTINGS_URL, SHORTCUTS_URL, START_URL, TUTORIAL_URL, UPDATE_URL,
 };
+use crate::exceptions::Exception;
+use crate::features::More;
+use crate::router::Router;
 use crate::view_events::{Keymap, ViewEvent};
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
@@ -85,8 +99,13 @@ struct Slide {
 /// Changes are written to disk at most this often.
 const SAVE_DELAY: Duration = Duration::from_secs(2);
 
-/// Background tabs may play music, so they are not slowed down. Must be the same for all views.
-const BROWSER_ARGS: &str = "--disable-background-timer-throttling --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
+/// Must be the same for all views. There is no switch against slowing down background pages: the
+/// engine only cleans up the memory of pages it may treat as background. Pinned tabs and tabs
+/// with sound keep a visible controller instead (`tend_tabs`), so they always run at full speed.
+const BROWSER_ARGS: &str = "--autoplay-policy=no-user-gesture-required";
+
+/// How long to wait before asking a background tab again that did not answer or refused to sleep.
+const TAB_RETRY: Duration = Duration::from_secs(60);
 
 const CONTENT_INIT_SCRIPT: &str = r##"
 (function () {
@@ -114,14 +133,7 @@ const CONTENT_INIT_SCRIPT: &str = r##"
   window.__ternSetKeymap = rebuildKeymap;
 
   // Best-effort tracker blocking.
-  var TRACKERS = [
-    "doubleclick.net", "google-analytics.com", "googletagmanager.com",
-    "googlesyndication.com", "googleadservices.com", "adservice.google.com",
-    "connect.facebook.net", "facebook.net", "scorecardresearch.com",
-    "hotjar.com", "segment.io", "mixpanel.com", "amplitude.com",
-    "taboola.com", "outbrain.com", "criteo.com", "quantserve.com",
-    "yieldmo.com", "adsrvr.org", "pubmatic.com", "rubiconproject.com"
-  ];
+  var TRACKERS = __TRACKERS__;
   window.__ternBlocking = !!BLOCK;
   window.__ternSetBlocking = function (on) { window.__ternBlocking = !!on; };
   function isBlocked(url) {
@@ -129,7 +141,11 @@ const CONTENT_INIT_SCRIPT: &str = r##"
       if (!window.__ternBlocking) return false;
       var host = new URL(String(url || ""), location.href).hostname;
       for (var i = 0; i < TRACKERS.length; i++) {
-        if (host === TRACKERS[i] || host.endsWith("." + TRACKERS[i])) return true;
+        if (host === TRACKERS[i] || host.endsWith("." + TRACKERS[i])) {
+          // Counted on tern://privacy.
+          send({ type: "blocked", host: TRACKERS[i] });
+          return true;
+        }
       }
     } catch (_) {}
     return false;
@@ -170,6 +186,83 @@ const CONTENT_INIT_SCRIPT: &str = r##"
       };
     }
   } catch (_) {}
+
+  // Before a background tab is unloaded, Tern asks whether something in it would be lost.
+  // Fields the user really edited are remembered with the text they had before. When in doubt
+  // the answer is yes; the tab then only sleeps.
+  var edited = [], oldTexts = new WeakMap(), clickedFrame = null;
+  function fieldText(el) {
+    return typeof el.value === "string" ? el.value : String(el.textContent || "");
+  }
+  function editedField(e) {
+    var el = (e.composedPath && e.composedPath()[0]) || e.target;
+    if (el && el.nodeType === 3) el = el.parentElement;
+    if (!el || el.nodeType !== 1) return null;
+    if (el.isContentEditable) {
+      while (el.parentElement && el.parentElement.isContentEditable) el = el.parentElement;
+    }
+    return el;
+  }
+  function beforeEdit(e) {
+    var el = editedField(e);
+    if (el && !oldTexts.has(el) && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName))) {
+      var text = fieldText(el);
+      // A long text is not copied; any edit in it counts.
+      oldTexts.set(el, text.length < 20000 ? text : null);
+    }
+  }
+  function noteEdit(e) {
+    if (!e.isTrusted) return;
+    var el = editedField(e);
+    if (!el || edited.some(function (ref) { return ref.deref() === el; })) return;
+    edited = edited.filter(function (ref) { var old = ref.deref(); return old && old.isConnected; });
+    edited.push(new WeakRef(el));
+  }
+  function isUnsaved(el) {
+    if (!el || !el.isConnected) return false;
+    var tag = el.tagName, type = String(el.type || "").toLowerCase();
+    if (tag === "CANVAS") return true;
+    if (tag === "SELECT" || type === "checkbox" || type === "radio" || type === "range" || type === "color") return !!el.form;
+    if (type === "file") return !!(el.files && el.files.length);
+    if (tag !== "INPUT" && tag !== "TEXTAREA" && !el.isContentEditable) return false;
+    if (type === "search" || /^(q|s|query|search|search_query)$/i.test(el.name || "") || el.closest("[role=search]")) return false;
+    // Some editors only use a tiny hidden field to receive the keys and empty it all the time.
+    var box = el.getBoundingClientRect();
+    if (tag !== "INPUT" && (box.width < 30 || box.height < 8)) return true;
+    return fieldText(el) !== (oldTexts.has(el) ? oldTexts.get(el) : "");
+  }
+  document.addEventListener("focusin", beforeEdit, true);
+  document.addEventListener("beforeinput", function (e) { beforeEdit(e); noteEdit(e); }, true);
+  ["input", "change", "paste", "drop"].forEach(function (name) { document.addEventListener(name, noteEdit, true); });
+  document.addEventListener("pointerdown", function (e) {
+    if (e.target && e.target.tagName === "CANVAS") noteEdit(e);
+  }, true);
+  // What happens inside a frame is not visible here, so a frame the user clicked into counts.
+  window.addEventListener("blur", function () {
+    setTimeout(function () {
+      var el = document.activeElement;
+      var clicked = navigator.userActivation && navigator.userActivation.hasBeenActive;
+      if (el && clicked && /^(IFRAME|FRAME|EMBED|OBJECT)$/.test(el.tagName)) clickedFrame = new WeakRef(el);
+    }, 0);
+  });
+  window.__ternKeep = function () {
+    var frame = clickedFrame && clickedFrame.deref();
+    var keep = typeof window.onbeforeunload === "function" || !!(frame && frame.isConnected) ||
+      edited.some(function (ref) { return isUnsaved(ref.deref()); });
+    return { keep: keep, x: window.scrollX, y: window.scrollY };
+  };
+  // Scrolls a page that was unloaded back to its place. Long pages grow while they load.
+  window.__ternScrollBack = function (x, y) {
+    var tries = 0, stop = false;
+    ["wheel", "keydown", "pointerdown"].forEach(function (name) {
+      window.addEventListener(name, function () { stop = true; }, { capture: true, once: true, passive: true });
+    });
+    (function go() {
+      if (stop) return;
+      window.scrollTo({ left: x, top: y, behavior: "instant" });
+      if (Math.abs(window.scrollY - y) > 2 && ++tries < 15) setTimeout(go, 200);
+    })();
+  };
 
   // Find-in-page helpers.
   window.__ternFindCount = function (q) {
@@ -479,6 +572,10 @@ const HEADLESS_TEXT_JS: &str = r##"(function () {
 const SLIDE_BARS_HIDE: &str = "window.__ternSlide && window.__ternSlide(true);";
 const SLIDE_BARS_SHOW: &str = "window.__ternSlide && window.__ternSlide(false);";
 
+/// Asks a page whether something in it would be lost, and where it is scrolled to. Pages without
+/// Tern's script (a blank page) have nothing to lose.
+const TAB_CHECK_JS: &str = "window.__ternKeep ? window.__ternKeep() : ({ keep: false, x: 0, y: 0 })";
+
 /// Reads the visible text of the page for the assistant (only when the user allowed it): plain
 /// text with the title and address, cut to what the local model can take. Nothing is kept.
 const PAGE_TEXT_JS: &str = r##"(function () {
@@ -499,8 +596,26 @@ enum UserEvent {
     /// The window became active again without a click.
     Activated,
     Load { tab: u64, started: bool },
-    NewWindow { url: String },
+    /// The engine remembered permissions that Tern did not know.
+    PermissionsChanged,
+    /// Silent Tern: the website exceptions were edited.
+    Exceptions(Vec<Exception>),
+    /// Silent Tern: whether the loaded page is a security check.
+    CheckPage { tab: u64, found: bool },
+    PageInfo(String),
+    /// Data for the built-in page in this tab.
+    PageData { tab: u64, data: Value },
+    SiteCleared { tab: Option<u64>, site: String },
+    ProfileDeleted { tab: u64, result: Result<(), String> },
     FindResult { tab: u64, result: String },
+    /// Answer of a background tab to `TAB_CHECK_JS`.
+    TabCheck { tab: u64, answer: String },
+    /// The engine agreed (or not) to freeze a background tab.
+    TabSlept { tab: u64, agreed: bool },
+    /// Back/Forward list of a tab. `step`: go back (true) or forward (false); None: unload it.
+    TabHistory { tab: u64, step: Option<bool>, answer: String },
+    /// The engine's processes, for the tern://memory page in this tab.
+    Memory { tab: u64, engine: Vec<memory::EngineProcess> },
     /// Silent Tern: the main window asks for another website. `quiet` keeps it in the background.
     OpenUrl { url: String, quiet: bool },
     Tor(TorStatus),
@@ -552,6 +667,8 @@ struct UpdatePanel {
 struct Silent {
     persona: Rc<Persona>,
     tor: TorStatus,
+    /// Decides for every connection: Tor, or the normal one for a website exception.
+    router: Option<Router>,
 }
 
 /// State of the Tern Assistant panel. The chat only lives in memory.
@@ -581,6 +698,8 @@ type PageStore = Arc<Mutex<HashMap<&'static str, String>>>;
 struct Tab {
     id: u64,
     url: String,
+    /// Section of a built-in page to open at, for example "downloads" in the settings.
+    place: String,
     title: String,
     view: Option<WebView>,
     pinned: bool,
@@ -589,6 +708,18 @@ struct Tab {
     zoom: f64,
     loading: bool,
     suspended: bool,
+    /// The controller is switched off and the page is, or soon will be, frozen.
+    asleep: bool,
+    /// The engine confirmed that the page is frozen.
+    frozen: bool,
+    /// Something in the page would be lost, so it may sleep but not be unloaded.
+    keep: bool,
+    /// Earliest time for the next step in `tend_tabs`.
+    retry_at: Option<Instant>,
+    /// Where the page was scrolled to, and its address, for when it loads again.
+    scroll: Option<(String, f64, f64)>,
+    /// Back/Forward pages from before the tab was unloaded.
+    trail: Trail,
     last_active: Instant,
     favicon: String,
     can_back: bool,
@@ -603,9 +734,11 @@ struct Tab {
 
 impl Tab {
     fn new(id: u64, url: String, title: String, pinned: bool) -> Self {
+        let (url, place) = split_place(&url);
         Self {
             id,
             url,
+            place,
             title,
             view: None,
             pinned,
@@ -614,6 +747,12 @@ impl Tab {
             zoom: 1.0,
             loading: false,
             suspended: false,
+            asleep: false,
+            frozen: false,
+            keep: false,
+            retry_at: None,
+            scroll: None,
+            trail: Trail::default(),
             last_active: Instant::now(),
             favicon: String::new(),
             can_back: false,
@@ -623,6 +762,33 @@ impl Tab {
             waiting: false,
         }
     }
+
+    /// What the engine has to load.
+    fn address(&self) -> String {
+        if self.place.is_empty() {
+            to_webview_url(&self.url)
+        } else {
+            to_webview_url(&format!("{}#{}", self.url, self.place))
+        }
+    }
+
+    fn has_back(&self) -> bool {
+        self.can_back || !self.trail.back.is_empty()
+    }
+
+    fn has_forward(&self) -> bool {
+        self.can_forward || !self.trail.forward.is_empty()
+    }
+}
+
+/// What a background tab is due for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Rest {
+    /// Ask the page for unsaved input, then let it sleep.
+    Check,
+    /// The engine refused to freeze it; try again.
+    Sleep,
+    Unload,
 }
 
 #[derive(Clone, Copy)]
@@ -634,8 +800,9 @@ struct Metrics {
 }
 
 impl Metrics {
-    fn top_h(&self, find_open: bool) -> f64 {
-        self.tab_h + self.nav_h + if find_open { self.find_h } else { 0.0 }
+    /// `bars`: how many bars (find, question) are open above the page.
+    fn top_h(&self, bars: f64) -> f64 {
+        self.tab_h + self.nav_h + self.find_h * bars
     }
 }
 
@@ -662,6 +829,8 @@ struct App {
     icon_url: String,
     chrome_ready: bool,
     last_maximized: bool,
+    /// The window is minimized and nothing in it is drawn.
+    parked: bool,
     /// The page asked for fullscreen (video) / the user pressed F11.
     page_fullscreen: bool,
     user_fullscreen: bool,
@@ -691,6 +860,10 @@ struct App {
     /// The Silent Tern window opened from here.
     silent_child: Option<Child>,
     assistant: AssistantPanel,
+    /// Permissions, downloads, shortcuts, privacy numbers and website exceptions.
+    more: More,
+    /// Name of the profile this window uses.
+    last_profile: String,
     /// Unlocked logins, or the locked state. The vault file is only read on unlock.
     passwords: passwords::Passwords,
     /// Update check / download state for tern://update.
@@ -801,8 +974,29 @@ impl App {
             tabs.push(Tab::new(id, url, title, false));
         }
 
+        // Every start of the normal browser shows the start page and, if wanted, the tutorial.
+        // Tabs of the last session stay; one of these that is already there is used.
+        if silent.is_none() && cli_dir.is_none() {
+            let mut ensure = |url: &str| match tabs.iter().find(|tab| tab.url == url) {
+                Some(tab) => tab.id,
+                None => {
+                    let id = next_id;
+                    next_id += 1;
+                    tabs.push(Tab::new(id, url.to_string(), initial_title(url), false));
+                    id
+                }
+            };
+            active_id = ensure(START_URL);
+            if settings.show_tutorial {
+                ensure(TUTORIAL_URL);
+            }
+        }
+
         let web_context = WebContext::new(Some(profile));
+        let more = More::new(&config_dir, &settings.download_dir, silent.is_some(), cli_dir.is_some());
         Self {
+            more,
+            last_profile: String::new(),
             proxy,
             window: None,
             chrome: None,
@@ -824,6 +1018,7 @@ impl App {
             icon_url,
             chrome_ready: false,
             last_maximized: false,
+            parked: false,
             page_fullscreen: false,
             user_fullscreen: false,
             shown: false,
@@ -879,14 +1074,27 @@ impl App {
     fn start_silent(&mut self, dir: &Path, screen: (u32, u32)) {
         let engine = wry::webview_version().unwrap_or_default();
         let persona = Persona::random(&engine, screen);
-        let port = tools::free_port();
+        let tor_port = tools::free_port();
+        // The engine only knows this one address. Without the router there are no exceptions.
+        let rules = exceptions::load(&self.config_dir);
+        let router = Router::start(tor_port, rules)
+            .map_err(|err| eprintln!("tern: router error: {err}"))
+            .ok();
+        let port = router.as_ref().map_or(tor_port, |router| router.port);
+        if let Some(router) = &router {
+            let proxy = self.proxy.clone();
+            router.watch(self.config_dir.clone(), move |list| {
+                let _ = proxy.send_event(UserEvent::Exceptions(list));
+            });
+        }
         self.browser_args = format!("--autoplay-policy=no-user-gesture-required {}", persona.browser_args(port));
         self.silent = Some(Silent {
             persona: Rc::new(persona),
             tor: TorStatus::new("connect", 0, "Starting"),
+            router,
         });
         let proxy = self.proxy.clone();
-        tor::start(port, dir.join("tor"), move |status| {
+        tor::start(tor_port, dir.join("tor"), move |status| {
             let _ = proxy.send_event(UserEvent::Tor(status));
         });
         let proxy = self.proxy.clone();
@@ -922,6 +1130,9 @@ impl App {
             self.new_tab(Some(url));
             return;
         }
+        if !quiet && !self.may_quit() {
+            return;
+        }
         if let Some(child) = &mut self.silent_child {
             let alive = matches!(child.try_wait(), Ok(None));
             let line = if quiet { format!("quiet {url}") } else { url.to_string() };
@@ -939,7 +1150,7 @@ impl App {
         }
         let child = std::env::current_exe().and_then(|exe| {
             let mut command = Command::new(exe);
-            command.arg("--silent");
+            command.arg("--silent").env(profiles::ENV, profiles::current(&config::base_dir()));
             if quiet {
                 command.arg("--quiet");
             }
@@ -1220,6 +1431,13 @@ impl App {
         }
     }
 
+    /// The user closes the window. Running downloads would end with it.
+    fn ask_quit(&mut self, event_loop: &ActiveEventLoop) {
+        if self.may_quit() {
+            self.quit(event_loop);
+        }
+    }
+
     /// Saves everything and ends. Login cookies are kept first, which takes a moment.
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         if self.quit_at.is_some() {
@@ -1311,7 +1529,7 @@ impl App {
             (0.0, 0.0, 0.0)
         } else {
             let m = self.metrics();
-            (m.top_h(self.find_open), m.status_h, self.assistant_width())
+            (m.top_h(self.bars()), m.status_h, self.assistant_width())
         };
         let width = (width - side).max(1.0);
         Rect {
@@ -1346,8 +1564,8 @@ impl App {
         let (Some(window), Some(view)) = (&self.window, self.active_view()) else {
             return;
         };
-        let find_h = if self.find_open { self.metrics().find_h } else { 0.0 };
-        let px = (self.drawer_px - find_h).max(0.0) * window.scale_factor();
+        let bars_h = self.metrics().find_h * self.bars();
+        let px = (self.drawer_px - bars_h).max(0.0) * window.scale_factor();
         view_events::clip_top(view, px.round() as i32);
     }
 
@@ -1422,15 +1640,21 @@ impl App {
                 )
             }
             UPDATE_URL => pages::update_page(&ctx, &self.update_json()),
+            MEMORY_URL => pages::memory_page(&ctx),
+            DOWNLOADS_URL => pages::downloads_page(&ctx),
+            SHORTCUTS_URL => pages::shortcuts_page(&ctx),
+            PRIVACY_URL => pages::privacy_page(&ctx),
+            TUTORIAL_URL => pages::tutorial_page(&ctx, &self.settings),
             _ if self.silent.is_some() => {
                 let summary = self.silent.as_ref().map(|silent| silent.persona.summary()).unwrap_or_default();
-                pages::silent_page(&ctx, &self.settings.search_engine, &summary, &self.tor_json())
+                pages::silent_page(&ctx, &self.settings.search_engine, &summary, &self.tor_json(), &self.direct_domains())
             }
             _ => pages::start_page(
                 &ctx,
                 &self.settings.search_engine,
                 &self.bookmarks,
                 &self.history,
+                &self.more.shortcuts.items,
             ),
         }
     }
@@ -1458,7 +1682,9 @@ impl App {
             .replace("__KEYMAP__", &keymap)
             .replace("__BLOCK__", if self.settings.block_trackers { "true" } else { "false" })
         .replace("__SHOWBARS__", if self.settings.show_scrollbars { "true" } else { "false" })
-        .replace("__CAPTCHA__", if self.settings.captcha_helper { "true" } else { "false" })
+        .replace("__TRACKERS__", &json!(privacy::TRACKERS).to_string())
+        // Never in Silent Tern: there a security check is up to the user or a website exception.
+        .replace("__CAPTCHA__", if self.settings.captcha_helper && self.silent.is_none() { "true" } else { "false" })
     }
 
     /// Websites without a background of their own expect white, whatever the browser theme is.
@@ -1501,6 +1727,7 @@ impl App {
                     "muted": tab.muted,
                     "loading": tab.loading,
                     "suspended": tab.suspended,
+                    "asleep": tab.asleep,
                     "zoom": tab.zoom,
                     "favicon": tab.favicon,
                     "active": tab.id == self.active_id,
@@ -1535,8 +1762,8 @@ impl App {
             "find_query": self.find_query,
             "find_status": self.find_status,
             "loading": loading,
-            "can_back": active_tab.is_some_and(|tab| tab.can_back),
-            "can_forward": active_tab.is_some_and(|tab| tab.can_forward),
+            "can_back": active_tab.is_some_and(Tab::has_back),
+            "can_forward": active_tab.is_some_and(Tab::has_forward),
             "bookmarked": bookmarked,
             "zoom": zoom,
             "maximized": maximized,
@@ -1548,6 +1775,10 @@ impl App {
             "silent": self.silent.is_some(),
             "tor": self.tor_json(),
             "assistant_open": self.assistant.open,
+            "prompt": self.prompt_json(),
+            "direct": active_tab.is_some_and(|tab| self.is_direct(&tab.url)),
+            "downloads": self.more.hub.borrow().active(),
+            "profile": self.last_profile,
             "layout": {
                 "assistant_w": self.assistant_width(),
                 "tab_h": m.tab_h,
@@ -1655,6 +1886,7 @@ impl App {
         };
         let tab_id = tab.id;
         let url = tab.url.clone();
+        let address = tab.address();
         let zoom = tab.zoom;
         let muted = tab.muted;
         let rect = self.content_rect();
@@ -1671,12 +1903,16 @@ impl App {
         let proxy_title = self.proxy.clone();
         let proxy_nav = self.proxy.clone();
         let proxy_load = self.proxy.clone();
-        let proxy_new = self.proxy.clone();
 
         let silent = self.silent.as_ref().map(|silent| silent.persona.clone());
         let is_silent = silent.is_some();
         let proxy_http = self.proxy.clone();
+        // All views share the environment of the window chrome.
+        let environment = self.chrome.as_ref().map(|chrome| chrome.environment());
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.web_context);
+        if let Some(environment) = environment {
+            builder = builder.with_environment(environment);
+        }
         if let Some(persona) = &silent {
             let proxy_toast = self.proxy.clone();
             builder = builder
@@ -1690,7 +1926,7 @@ impl App {
                 });
         }
         // A silent view must not load anything before its disguise is complete.
-        let first_url = if is_silent { "about:blank".to_string() } else { to_webview_url(&url) };
+        let first_url = if is_silent { "about:blank".to_string() } else { address };
         let builder = builder
             .with_initialization_script(init_script)
             .with_browser_accelerator_keys(false)
@@ -1744,10 +1980,8 @@ impl App {
                     let _ = proxy_load.send_event(UserEvent::Load { tab: tab_id, started: false });
                 }
             })
-            .with_new_window_req_handler(move |new_url, _features| {
-                let _ = proxy_new.send_event(UserEvent::NewWindow { url: new_url });
-                NewWindowResponse::Deny
-            });
+            // Windows become tabs, see `on_new_window`.
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
 
         match builder.build_as_child(window) {
             Ok(view) => {
@@ -1763,6 +1997,7 @@ impl App {
                 if let Err(err) = view_events::attach(&view, keymap, emit) {
                     eprintln!("tern: view events error: {err}");
                 }
+                self.attach_features(&view, tab_id);
                 let mut prepared = true;
                 if let Some(persona) = silent {
                     prepared = false;
@@ -1783,6 +2018,10 @@ impl App {
                 if let Some(tab) = self.tabs.get_mut(index) {
                     tab.view = Some(view);
                     tab.suspended = false;
+                    tab.asleep = false;
+                    tab.frozen = false;
+                    tab.keep = false;
+                    tab.retry_at = None;
                     tab.page_hash = page_hash;
                     tab.prepared = prepared;
                 }
@@ -1801,9 +2040,10 @@ impl App {
             Some(tab) => tab.url.clone(),
             None => return,
         };
+        self.wake(index);
         self.publish_pages();
         let page_hash = self.page_hash(&url);
-        let offline = self.silent.as_ref().is_some_and(|silent| silent.tor.phase != "ready");
+        let offline = self.silent.as_ref().is_some_and(|silent| silent.tor.phase != "ready") && !self.is_direct(&url);
         let tab = &mut self.tabs[index];
         if !tab.prepared {
             // Continues with ViewEvent::Prepared.
@@ -1812,9 +2052,9 @@ impl App {
         tab.page_hash = page_hash;
         // Show the connection progress first and go on when Tor is ready.
         tab.waiting = offline && !is_internal_url(&url);
-        let url = if tab.waiting { START_URL.to_string() } else { url };
+        let address = if tab.waiting { to_webview_url(START_URL) } else { tab.address() };
         if let Some(view) = &tab.view {
-            if let Err(err) = view.load_url(&to_webview_url(&url)) {
+            if let Err(err) = view.load_url(&address) {
                 eprintln!("tern: navigation error: {err}");
             }
         }
@@ -1847,6 +2087,7 @@ impl App {
         let Some(idx) = self.active_index() else {
             return;
         };
+        self.wake(idx);
         if self.tabs[idx].view.is_none() {
             self.build_content_view(idx);
         } else if is_internal_url(&self.tabs[idx].url) && self.tabs[idx].url != SETTINGS_URL {
@@ -1953,7 +2194,7 @@ impl App {
         };
         let (win_w, win_h) = self.window_logical_size();
         let m = self.metrics();
-        let top = m.top_h(self.find_open);
+        let top = m.top_h(self.bars());
         let w = (win_w - self.assistant_width()).max(1.0);
         let h = (win_h - top - m.status_h).max(1.0);
         let shift = w * done;
@@ -2264,12 +2505,18 @@ impl App {
             BOOKMARKS_URL => "Bookmarks",
             PASSWORDS_URL => "Passwords",
             UPDATE_URL => "Update",
+            MEMORY_URL => "Memory",
+            DOWNLOADS_URL => "Downloads",
+            SHORTCUTS_URL => "Shortcuts",
+            PRIVACY_URL => "Privacy",
+            TUTORIAL_URL => "Tutorial",
             _ => "Start",
         }
     }
 
     fn load_tab_url(&mut self, index: usize, url: &str) {
-        let url = &self.allowed_url(url);
+        let (url, place) = split_place(&self.allowed_url(url));
+        let url = &url;
         let title = initial_title(url);
         let loading = !is_internal_url(url) && url != "about:blank";
         {
@@ -2277,6 +2524,7 @@ impl App {
                 return;
             };
             tab.url = url.to_string();
+            tab.place = place;
             tab.title = title;
             tab.loading = loading;
             tab.suspended = false;
@@ -2318,7 +2566,7 @@ impl App {
 
     fn insert_tab(&mut self, index: usize, url: String) {
         let url = self.allowed_url(&url);
-        let title = initial_title(&url);
+        let title = initial_title(&split_place(&url).0);
         let id = self.next_id;
         self.next_id += 1;
         let index = index.clamp(self.pinned_count(), self.tabs.len());
@@ -2374,8 +2622,9 @@ impl App {
             self.reset_overlays();
         }
         let had_right = index + 1 < self.tabs.len();
-        let closed_tab = self.tabs.remove(index);
+        let mut closed_tab = self.tabs.remove(index);
         let closed_id = closed_tab.id;
+        self.features_on_close(&mut closed_tab);
         self.closed_tabs.push(closed);
         if self.closed_tabs.len() > 25 {
             self.closed_tabs.remove(0);
@@ -2389,6 +2638,7 @@ impl App {
         } else if was_active {
             let next_index = index.min(self.tabs.len() - 1);
             self.active_id = self.tabs[next_index].id;
+            self.wake(next_index);
             // The closing page slides out over the page that takes over its place: to the right
             // when the right neighbour takes over, to the left for the last tab.
             if closed_tab.view.is_some() && self.tabs[next_index].view.is_some() {
@@ -2471,6 +2721,8 @@ impl App {
     fn set_pinned(&mut self, id: u64, pinned: bool) {
         if let Some(idx) = self.index_of(id) {
             if self.tabs[idx].pinned != pinned {
+                // Pinned tabs always run.
+                self.wake(idx);
                 let mut tab = self.tabs.remove(idx);
                 tab.pinned = pinned;
                 self.tabs.insert(self.pinned_count(), tab);
@@ -2717,6 +2969,7 @@ impl App {
         let Some(idx) = self.index_of(id) else {
             return;
         };
+        self.wake(idx);
         if is_internal_url(&self.tabs[idx].url) {
             self.load_into_view(idx);
         } else if let Some(view) = self.tabs[idx].view.as_ref() {
@@ -2804,7 +3057,7 @@ impl App {
         let Some(idx) = self.index_of(id) else {
             return;
         };
-        let (back, forward) = (self.tabs[idx].can_back, self.tabs[idx].can_forward);
+        let (back, forward) = (self.tabs[idx].has_back(), self.tabs[idx].has_forward());
         let entries = [
             Entry::Item(1, "Back", back),
             Entry::Item(2, "Forward", forward),
@@ -2817,16 +3070,14 @@ impl App {
         };
         let chosen = native_menu::popup(window, self.dark, &entries);
         self.focus_content();
+        if let Some(step @ (1 | 2)) = chosen {
+            self.step_history(idx, step == 1);
+            return;
+        }
         let Some(view) = self.tabs[idx].view.as_ref() else {
             return;
         };
         match chosen {
-            Some(1) => {
-                let _ = view.go_back();
-            }
-            Some(2) => {
-                let _ = view.go_forward();
-            }
             Some(3) => {
                 let _ = view.reload();
             }
@@ -3128,19 +3379,78 @@ impl App {
         let _ = view.evaluate_script(&js);
     }
 
-    fn content_action(&mut self, action: &str) {
-        let Some(view) = self.active_view() else {
+    /// Goes one page back or forward in a tab.
+    fn step_history(&mut self, idx: usize, back: bool) {
+        let tab = &self.tabs[idx];
+        let Some(view) = tab.view.as_ref() else {
             return;
         };
-        let result = match action {
-            "back" => view.go_back(),
-            "forward" => view.go_forward(),
-            "reload" => view.reload(),
-            _ => Ok(()),
-        };
-        if let Err(err) = result {
-            eprintln!("tern: action '{action}' error: {err}");
+        if tab.trail.is_empty() {
+            let result = if back { view.go_back() } else { view.go_forward() };
+            if let Err(err) = result {
+                eprintln!("tern: history step error: {err}");
+            }
+            return;
         }
+        // The tab was unloaded before. Whether the view itself or the trail knows the next page
+        // depends on what is in the view's own list.
+        self.ask_history(idx, Some(back));
+    }
+
+    fn ask_history(&self, idx: usize, step: Option<bool>) {
+        let tab = self.tabs[idx].id;
+        let proxy = self.proxy.clone();
+        if let Some(view) = self.tabs[idx].view.as_ref() {
+            view_events::navigation_history(view, move |answer| {
+                let _ = proxy.send_event(UserEvent::TabHistory { tab, step, answer });
+            });
+        }
+    }
+
+    fn on_tab_history(&mut self, id: u64, step: Option<bool>, answer: &str) {
+        let Some(idx) = self.index_of(id) else {
+            return;
+        };
+        let known = trail::neighbours(answer);
+        let Some(back) = step else {
+            // The user may have come back in the meantime.
+            if !matches!(self.next_rest(&self.tabs[idx]), Some((_, Rest::Unload))) {
+                return;
+            }
+            let tab = &mut self.tabs[idx];
+            match known {
+                Some((before, after)) => tab.trail.absorb(before, after),
+                // Better a sleeping tab than one that forgot where it came from.
+                None if tab.can_back || tab.can_forward => return,
+                None => {}
+            }
+            self.unload_tab(idx);
+            return;
+        };
+        let (before, after) = known.unwrap_or_default();
+        let native = if back { !before.is_empty() } else { !after.is_empty() };
+        let tab = &mut self.tabs[idx];
+        if native {
+            if let Some(view) = tab.view.as_ref() {
+                let _ = if back { view.go_back() } else { view.go_forward() };
+            }
+            return;
+        }
+        let current = tab.url.clone();
+        tab.trail.absorb(before, after);
+        let Some(url) = tab.trail.step(back, &current) else {
+            return;
+        };
+        // A new view starts with an empty list of its own, so the trail stays correct. The old
+        // one goes away after the new one is on the screen.
+        let mut old = Tab::new(id, String::new(), String::new(), false);
+        old.view = tab.view.take();
+        tab.can_back = false;
+        tab.can_forward = false;
+        tab.scroll = None;
+        self.load_tab_url(idx, &url);
+        self.finish_in_background(&mut old);
+        drop(old);
     }
 
     fn handle_action(&mut self, action: &str, event_loop: &ActiveEventLoop) {
@@ -3152,8 +3462,11 @@ impl App {
             "reload" => self.reload_active(),
             "stop" => self.stop_active(),
             "copy_url" => self.copy_current_url(),
-            "back" => self.content_action("back"),
-            "forward" => self.content_action("forward"),
+            "back" | "forward" => {
+                if let Some(idx) = self.active_index() {
+                    self.step_history(idx, action == "back");
+                }
+            }
             "next_tab" => self.step_tab(true),
             "prev_tab" => self.step_tab(false),
             "find" => self.open_find(),
@@ -3177,7 +3490,10 @@ impl App {
             }
             "silent" => self.open_silent("", false),
             "assistant" => self.toggle_assistant(),
-            "quit" => self.quit(event_loop),
+            "downloads" => self.open_page(DOWNLOADS_URL),
+            "add_shortcut" => self.add_shortcut(),
+            "devtools" => self.open_devtools(),
+            "quit" => self.ask_quit(event_loop),
             _ => {}
         }
     }
@@ -3192,18 +3508,19 @@ impl App {
         self.navigate_active(trimmed);
     }
 
+    /// The tutorial is not part of it: its setting decides at every start.
     fn session(&self) -> SessionFile {
+        let tabs: Vec<&Tab> = self.tabs.iter().filter(|tab| tab.url != TUTORIAL_URL).collect();
         SessionFile {
-            tabs: self
-                .tabs
-                .iter()
+            active: tabs.iter().position(|tab| tab.id == self.active_id).unwrap_or(0),
+            tabs: tabs
+                .into_iter()
                 .map(|tab| SessionTab {
                     url: tab.url.clone(),
                     title: tab.title.clone(),
                     pinned: tab.pinned,
                 })
                 .collect(),
-            active: self.active_index().unwrap_or(0),
         }
     }
 
@@ -3220,6 +3537,11 @@ impl App {
         }
         if std::mem::take(&mut self.history_dirty) {
             config::save_history(&self.config_dir, &self.history);
+        }
+        if std::mem::take(&mut self.more.stats_dirty) {
+            if let Err(err) = self.more.stats.store(&self.config_dir) {
+                eprintln!("tern: {err}");
+            }
         }
         if std::mem::take(&mut self.bookmarks_dirty) {
             config::save_bookmarks(&self.config_dir, &self.bookmarks);
@@ -3244,6 +3566,8 @@ impl App {
         // The assistant panel owns these two, not the settings page.
         new_settings.assistant_page_access = self.settings.assistant_page_access;
         new_settings.assistant_asked = self.settings.assistant_asked;
+        // Changed by its own button, see features.rs.
+        new_settings.download_dir = self.settings.download_dir.clone();
         new_settings.sanitize();
         let old_dark = self.dark;
         let old = self.settings.clone();
@@ -3300,6 +3624,9 @@ impl App {
             "history" => {
                 self.history.clear();
                 self.history_changed();
+                // The names of visited websites are history too.
+                self.more.stats.sites.clear();
+                self.more.stats_dirty = true;
                 if self.active_index().is_some_and(|idx| self.tabs[idx].url == HISTORY_URL) {
                     self.reload_active_page();
                 }
@@ -3326,49 +3653,215 @@ impl App {
     }
 
     /// When the next background tab is due to be unloaded.
-    fn next_suspend(&self) -> Option<Instant> {
-        let timeout = Duration::from_secs(self.settings.suspend_timeout_secs);
-        let due = |tab: &&Tab| {
-            tab.id != self.active_id
-                && tab.view.is_some()
-                && !tab.pinned
-                && !(self.settings.keep_audio_tabs && tab.audible)
-        };
-        let first = self.tabs.iter().filter(due).map(|tab| tab.last_active + timeout).min();
-        first.filter(|_| !timeout.is_zero())
+    fn next_tab_step(&self) -> Option<Instant> {
+        self.tabs.iter().filter_map(|tab| self.next_rest(tab)).map(|(at, _)| at).min()
     }
 
-    fn suspend_inactive(&mut self) {
-        if self.settings.suspend_timeout_secs == 0 {
+    /// When a background tab is due for its next step, and which one. Pinned tabs and tabs with
+    /// sound have none.
+    fn next_rest(&self, tab: &Tab) -> Option<(Instant, Rest)> {
+        let resting = tab.id != self.active_id
+            && tab.view.is_some()
+            && tab.prepared
+            && !tab.waiting
+            && !tab.pinned
+            && self.more.hub.borrow().active_in(tab.id) == 0
+            && !self.more.has_prompt(tab.id)
+            && !(self.settings.keep_audio_tabs && tab.audible);
+        if !resting {
+            return None;
+        }
+        rest_step(self.settings.sleep_timeout_secs, self.settings.suspend_timeout_secs, tab)
+    }
+
+    /// Lets background tabs rest in two stages. First they sleep: hidden and frozen, with
+    /// everything in them kept. Later their page is closed and loads again when it is needed,
+    /// unless it said that something in it is unsaved or the engine calls it busy.
+    fn tend_tabs(&mut self) {
+        let now = Instant::now();
+        for idx in 0..self.tabs.len() {
+            let Some((at, step)) = self.next_rest(&self.tabs[idx]) else { continue };
+            if at > now {
+                continue;
+            }
+            self.tabs[idx].retry_at = Some(now + TAB_RETRY);
+            match step {
+                Rest::Check => {
+                    let (tab, proxy) = (self.tabs[idx].id, self.proxy.clone());
+                    if let Some(view) = self.tabs[idx].view.as_ref() {
+                        let _ = view.evaluate_script_with_callback(TAB_CHECK_JS, move |answer| {
+                            let _ = proxy.send_event(UserEvent::TabCheck { tab, answer });
+                        });
+                    }
+                }
+                Rest::Sleep => self.put_to_sleep(idx),
+                Rest::Unload => self.ask_history(idx, None),
+            }
+        }
+    }
+
+    fn on_tab_check(&mut self, id: u64, answer: &str) {
+        let Some(idx) = self.index_of(id) else {
+            return;
+        };
+        // The user may have come back in the meantime.
+        if !matches!(self.next_rest(&self.tabs[idx]), Some((_, Rest::Check))) {
             return;
         }
-        let timeout = Duration::from_secs(self.settings.suspend_timeout_secs);
-        let now = Instant::now();
-        let active_id = self.active_id;
-        let keep_audio = self.settings.keep_audio_tabs;
-        let mut changed = false;
-        for tab in &mut self.tabs {
-            if tab.id == active_id || tab.view.is_none() {
-                continue;
-            }
-            if tab.pinned {
-                continue;
-            }
-            if keep_audio && tab.audible {
-                continue;
-            }
-            if now.duration_since(tab.last_active) >= timeout {
-                tab.view = None;
-                tab.suspended = true;
-                tab.loading = false;
-                tab.audible = false;
-                tab.can_back = false;
-                tab.can_forward = false;
-                changed = true;
+        let answer: Value = serde_json::from_str(answer).unwrap_or(Value::Null);
+        let tab = &mut self.tabs[idx];
+        tab.keep = answer["keep"].as_bool().unwrap_or(true);
+        let place = |name: &str| answer[name].as_f64().unwrap_or(0.0).max(0.0);
+        let (x, y) = (place("x"), place("y"));
+        tab.scroll = (x + y > 0.0).then(|| (tab.url.clone(), x, y));
+        self.put_to_sleep(idx);
+    }
+
+    fn put_to_sleep(&mut self, idx: usize) {
+        let tab = &mut self.tabs[idx];
+        let Some(view) = tab.view.as_ref() else {
+            return;
+        };
+        tab.asleep = true;
+        let (id, proxy) = (tab.id, self.proxy.clone());
+        let _ = view.set_memory_usage_level(MemoryUsageLevel::Low);
+        view_events::sleep(view, move |agreed| {
+            let _ = proxy.send_event(UserEvent::TabSlept { tab: id, agreed });
+        });
+        self.push_state();
+    }
+
+    fn on_tab_slept(&mut self, id: u64, agreed: bool) {
+        // Every Silent Tern page has the tools attached that disguise it, which can make the
+        // engine refuse. A tab with sound only gets here if the settings do not protect it.
+        let silent = self.silent.is_some();
+        if let Some(tab) = self.index_of(id).map(|idx| &mut self.tabs[idx]).filter(|tab| tab.asleep) {
+            tab.frozen = agreed || silent || tab.audible;
+            if tab.frozen {
+                tab.retry_at = None;
             }
         }
-        if changed {
-            self.push_state();
+    }
+
+    /// Lets a sleeping page run again. Does nothing for other tabs.
+    fn wake(&mut self, idx: usize) {
+        let tab = &mut self.tabs[idx];
+        tab.retry_at = None;
+        if !tab.asleep {
+            return;
+        }
+        tab.asleep = false;
+        tab.frozen = false;
+        tab.keep = false;
+        tab.scroll = None;
+        tab.last_active = Instant::now();
+        if let Some(view) = &tab.view {
+            view_events::enable_controller(view);
+        }
+        self.push_state();
+    }
+
+    /// Closes the page of a tab. Dropping the view closes its controller, and the engine ends
+    /// the page's process when no other tab uses it.
+    fn unload_tab(&mut self, idx: usize) {
+        let tab = &mut self.tabs[idx];
+        tab.view = None;
+        tab.suspended = true;
+        tab.asleep = false;
+        tab.frozen = false;
+        tab.retry_at = None;
+        tab.loading = false;
+        tab.audible = false;
+        tab.can_back = false;
+        tab.can_forward = false;
+        self.push_state();
+    }
+
+    /// A minimized window draws nothing: the chrome and the page are told that nobody sees them,
+    /// like in any other browser. Pages with sound and pinned tabs carry on.
+    fn park(&mut self, on: bool) {
+        if self.parked == on {
+            return;
+        }
+        self.parked = on;
+        self.stop_slide();
+        let page = self
+            .active_index()
+            .map(|idx| &self.tabs[idx])
+            .filter(|tab| !on || !(tab.audible || tab.pinned))
+            .and_then(|tab| tab.view.as_ref());
+        for view in self.chrome.iter().chain(page) {
+            if on {
+                view_events::hide_controller(view);
+                let _ = view.set_memory_usage_level(MemoryUsageLevel::Low);
+            } else {
+                let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
+                view_events::enable_controller(view);
+            }
+        }
+    }
+
+    /// Measures all processes for the tern://memory page that asked.
+    fn collect_memory(&self, tab: u64) {
+        let asked = self.index_of(tab).is_some_and(|idx| self.tabs[idx].url == MEMORY_URL);
+        let Some(chrome) = self.chrome.as_ref().filter(|_| asked) else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let done = move |engine| {
+            let _ = proxy.send_event(UserEvent::Memory { tab, engine });
+        };
+        if view_events::processes(chrome, done).is_err() {
+            // An old WebView2 Runtime. The processes are still measured, only without their role.
+            let _ = self.proxy.send_event(UserEvent::Memory { tab, engine: Vec::new() });
+        }
+    }
+
+    fn on_memory(&self, id: u64, engine: &[memory::EngineProcess]) {
+        let Some(idx) = self.index_of(id).filter(|idx| self.tabs[*idx].url == MEMORY_URL) else {
+            return;
+        };
+        let mut data = memory::report(engine, |process| {
+            let mut names: Vec<String> = Vec::new();
+            for page in &process.pages {
+                let url = from_webview_url(page);
+                let tab = self.tabs.iter().find(|tab| tab.view.is_some() && tab.url == url);
+                let name = match tab {
+                    Some(tab) => tab.title.clone(),
+                    // The chrome is loaded from memory and has no address.
+                    None if url.is_empty() || url.starts_with("about:") || url.starts_with("data:") => continue,
+                    None => format!("frame of {}", url.split('/').nth(2).unwrap_or("a page")),
+                };
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            if names.is_empty() && !process.pages.is_empty() {
+                names.push("Tern window (tabs, toolbar, assistant panel)".into());
+            }
+            names.join(", ")
+        });
+        let tabs: Vec<Value> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let state = match tab {
+                    _ if tab.id == self.active_id => "Active",
+                    _ if tab.view.is_none() => "Unloaded",
+                    _ if tab.asleep && tab.frozen && tab.keep => "Asleep, never unloaded: has unsaved input",
+                    _ if tab.asleep && tab.frozen => "Asleep",
+                    _ if tab.asleep => "Hidden, the engine says it is busy",
+                    _ if tab.pinned => "Running (pinned)",
+                    _ if self.more.hub.borrow().active_in(tab.id) > 0 => "Running (download)",
+                    _ if tab.audible => "Running (sound)",
+                    _ => "Running in the background",
+                };
+                json!({ "title": tab.title, "state": state })
+            })
+            .collect();
+        data["tabs"] = json!(tabs);
+        if let Some(view) = &self.tabs[idx].view {
+            let _ = view.evaluate_script(&format!("window.ternMemory && ternMemory({data});"));
         }
     }
 
@@ -3384,7 +3877,7 @@ impl App {
         };
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
         // Any website can send messages. It may only do what a key press or a click in the page can do.
-        if !trusted && !matches!(kind, "action" | "copied" | "page_menu" | "login_submit") {
+        if !trusted && !matches!(kind, "action" | "copied" | "page_menu" | "login_submit" | "blocked") {
             return;
         }
         if self.silent.is_some()
@@ -3412,6 +3905,11 @@ impl App {
         }
         match kind {
             "copied" => self.toast("Copied"),
+            "blocked" => {
+                if let Some(id) = tab_id {
+                    self.on_blocked(id, value.get("host").and_then(Value::as_str).unwrap_or(""));
+                }
+            }
             "page_menu" => {
                 if let Some(id) = tab_id {
                     self.show_page_menu(id);
@@ -3509,6 +4007,11 @@ impl App {
                 }
             }
             "drawer" => self.set_drawer(value.get("px").and_then(Value::as_f64).unwrap_or(0.0)),
+            "memory_refresh" => {
+                if let Some(id) = tab_id {
+                    self.collect_memory(id);
+                }
+            }
             "tab_menu" => {
                 if let Some(id) = value.get("id").and_then(Value::as_u64) {
                     self.show_tab_menu(id);
@@ -3626,7 +4129,7 @@ impl App {
                             window.set_maximized(next);
                         }
                     }
-                    "close" => self.quit(event_loop),
+                    "close" => self.ask_quit(event_loop),
                     _ => {}
                 }
             }
@@ -3639,7 +4142,7 @@ impl App {
                 let target = value.get("target").and_then(Value::as_str).unwrap_or("");
                 self.clear_data(target);
             }
-            _ => {}
+            _ => self.handle_feature(kind, tab_id, &value),
         }
     }
 
@@ -3670,6 +4173,13 @@ impl App {
     }
 
     fn on_view_event(&mut self, id: u64, event: ViewEvent, event_loop: &ActiveEventLoop) {
+        // These also matter after the tab was closed.
+        let event = match event {
+            ViewEvent::Download(notice) => return self.on_download(id, notice),
+            ViewEvent::Permission { request, origin, kind } => return self.on_permission(id, request, origin, kind),
+            ViewEvent::NewWindow { url, by_user } => return self.on_new_window(id, url, by_user),
+            event => event,
+        };
         let Some(idx) = self.index_of(id) else {
             return;
         };
@@ -3693,8 +4203,20 @@ impl App {
             ViewEvent::History { back, forward } => {
                 tab.can_back = back;
                 tab.can_forward = forward;
+                if back || forward {
+                    // The user went somewhere else from the page that was loaded again.
+                    tab.trail.forward.clear();
+                }
             }
-            ViewEvent::Audio(on) => tab.audible = on,
+            ViewEvent::Audio(on) => {
+                // The time without sound counts from now. Otherwise a tab that played for an
+                // hour would be unloaded in the pause between two songs.
+                if tab.audible && !on {
+                    tab.last_active = Instant::now();
+                }
+                tab.audible = on;
+            }
+            ViewEvent::Download(_) | ViewEvent::Permission { .. } | ViewEvent::NewWindow { .. } => return,
             ViewEvent::Favicon(url) => tab.favicon = url,
             ViewEvent::Zoom(zoom) => tab.zoom = (zoom * 100.0).round() / 100.0,
         }
@@ -3711,7 +4233,11 @@ impl App {
             return;
         }
         let bg = self.page_bg_color(&url);
+        if permissions::origin_of(&self.tabs[idx].url) != permissions::origin_of(&url) {
+            self.drop_page_prompts(self.tabs[idx].id);
+        }
         let tab = &mut self.tabs[idx];
+        tab.place.clear();
         if let Some(view) = &tab.view {
             let _ = view.set_background_color(bg);
         }
@@ -3738,6 +4264,7 @@ impl App {
             return;
         };
         self.tabs[idx].loading = started;
+        self.features_on_load(idx, started);
         if !started {
             // Same title as the page before means there was no title event.
             let (url, title) = (self.tabs[idx].url.clone(), self.tabs[idx].title.clone());
@@ -3755,6 +4282,12 @@ impl App {
                     self.settings.show_scrollbars
                 );
                 let _ = view.evaluate_script(&bars);
+            }
+            let tab = &mut self.tabs[idx];
+            if let (Some((url, x, y)), Some(view)) = (tab.scroll.take(), tab.view.as_ref()) {
+                if url == tab.url {
+                    let _ = view.evaluate_script(&format!("window.__ternScrollBack && window.__ternScrollBack({x}, {y});"));
+                }
             }
             // `--headless` / `--mcp`: the page is loaded, read its text now. Blank and internal
             // pages are skipped (they are not what was asked for).
@@ -3796,6 +4329,32 @@ impl App {
             format!("{count} matches")
         };
         self.push_state();
+    }
+}
+
+/// The next step of a background tab that may rest. Times are in seconds, 0 = never. Sleeping
+/// always comes before unloading, because only then the engine tells if the page is busy.
+fn rest_step(sleep: u64, unload: u64, tab: &Tab) -> Option<(Instant, Rest)> {
+    let first = [sleep, unload].into_iter().filter(|secs| *secs > 0).min()?;
+    let after = |secs: u64| tab.last_active + Duration::from_secs(secs);
+    let (at, step) = if !tab.asleep {
+        // A page that is still loading gets a little longer.
+        (after(first + if tab.loading { 60 } else { 0 }), Rest::Check)
+    } else if !tab.frozen {
+        (after(first), Rest::Sleep)
+    } else if unload > 0 && !tab.keep {
+        (after(unload), Rest::Unload)
+    } else {
+        return None;
+    };
+    Some((tab.retry_at.map_or(at, |retry| retry.max(at)), step))
+}
+
+/// "tern://settings#downloads" is the page "tern://settings" at the place "downloads".
+fn split_place(url: &str) -> (String, String) {
+    match url.split_once('#').filter(|_| is_internal_url(url)) {
+        Some((url, place)) => (url.to_string(), place.to_string()),
+        None => (url.to_string(), String::new()),
     }
 }
 
@@ -3910,28 +4469,38 @@ impl ApplicationHandler<UserEvent> for App {
             "window.__TERN_ICON__ = {};",
             json_string(&self.icon_url)
         );
-        let proxy = self.proxy.clone();
         let bg = self.content_bg_color();
-        let chrome = WebViewBuilder::new_with_web_context(&mut self.web_context)
-            .with_incognito(mono)
-            // A file or link dropped on the toolbar must not replace the UI.
-            .with_navigation_handler(|url| !url.starts_with("http") && !url.starts_with("file"))
-            .with_browser_accelerator_keys(false)
-            .with_default_context_menus(false)
-            .with_additional_browser_args(&self.browser_args)
-            .with_theme(wry_theme(self.dark))
-            .with_initialization_script(init_script)
-            .with_bounds(chrome_rect)
-            .with_autoplay(true)
-            .with_background_color(bg)
-            .with_ipc_handler(move |request| {
-                let _ = proxy.send_event(UserEvent::Ipc {
-                    tab: None,
-                    trusted: true,
-                    body: request.body().clone(),
-                });
-            })
-            .build_as_child(&window);
+        // Right after another Tern (or an update from one with other engine switches) has ended,
+        // its engine may need a moment to go away and refuses a new one until then.
+        let mut tries = 0;
+        let chrome = loop {
+            let proxy = self.proxy.clone();
+            let chrome = WebViewBuilder::new_with_web_context(&mut self.web_context)
+                .with_incognito(mono)
+                // A file or link dropped on the toolbar must not replace the UI.
+                .with_navigation_handler(|url| !url.starts_with("http") && !url.starts_with("file"))
+                .with_browser_accelerator_keys(false)
+                .with_default_context_menus(false)
+                .with_additional_browser_args(&self.browser_args)
+                .with_theme(wry_theme(self.dark))
+                .with_initialization_script(init_script.clone())
+                .with_bounds(chrome_rect)
+                .with_autoplay(true)
+                .with_background_color(bg)
+                .with_ipc_handler(move |request| {
+                    let _ = proxy.send_event(UserEvent::Ipc {
+                        tab: None,
+                        trusted: true,
+                        body: request.body().clone(),
+                    });
+                })
+                .build_as_child(&window);
+            tries += 1;
+            if chrome.is_ok() || tries == 12 {
+                break chrome;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        };
         match chrome {
             Ok(chrome) => {
                 view_events::enable_drag_regions(&chrome);
@@ -3941,6 +4510,8 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 let _ = chrome.load_html(CHROME_HTML);
                 self.chrome = Some(chrome);
+                self.sync_permissions();
+                self.last_profile = self.profile_name();
             }
             Err(err) => {
                 window_frame::error_box(&format!(
@@ -3963,9 +4534,16 @@ impl ApplicationHandler<UserEvent> for App {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                self.quit(event_loop);
+                self.ask_quit(event_loop);
             }
             WindowEvent::Resized(_) => {
+                // A minimized window has no size. The pages keep theirs, so they do not lay out
+                // for nothing.
+                let minimized = self.window.as_ref().and_then(|window| window.is_minimized()).unwrap_or(false);
+                self.park(minimized);
+                if minimized {
+                    return;
+                }
                 self.apply_bounds();
                 let maximized = self
                     .window
@@ -4008,13 +4586,26 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Load { tab, started } => self.on_load(tab, started),
-            UserEvent::NewWindow { url } => {
-                if !url.trim().is_empty() && url != "about:blank" {
-                    let next = self.active_index().map_or(0, |idx| idx + 1);
-                    self.insert_tab(next, url);
+            UserEvent::PermissionsChanged => self.permissions_changed(),
+            UserEvent::Exceptions(list) => self.on_exceptions(list),
+            UserEvent::CheckPage { tab, found } => self.on_check_page(tab, found),
+            UserEvent::PageInfo(answer) => self.on_page_info(&answer),
+            UserEvent::PageData { tab, data } => {
+                // The page may have changed since it asked.
+                if self.index_of(tab).is_some_and(|idx| self.tabs[idx].url == PRIVACY_URL) {
+                    self.send_page_data(tab, &data);
                 }
             }
+            UserEvent::SiteCleared { tab, site } => self.on_site_cleared(tab, &site),
+            UserEvent::ProfileDeleted { tab, result } => {
+                self.more_profile_changed();
+                self.reply(Some(tab), result);
+            }
             UserEvent::FindResult { tab, result } => self.on_find_result(tab, result),
+            UserEvent::TabCheck { tab, answer } => self.on_tab_check(tab, &answer),
+            UserEvent::TabSlept { tab, agreed } => self.on_tab_slept(tab, agreed),
+            UserEvent::TabHistory { tab, step, answer } => self.on_tab_history(tab, step, &answer),
+            UserEvent::Memory { tab, engine } => self.on_memory(tab, &engine),
             UserEvent::OpenUrl { url, quiet } => {
                 // Take the place of an untouched start page.
                 let unused = self.tabs.len() == 1 && self.tabs[0].url == START_URL;
@@ -4063,7 +4654,8 @@ impl ApplicationHandler<UserEvent> for App {
         if !self.shown && self.started.elapsed() > Duration::from_secs(5) {
             self.show_window();
         }
-        self.suspend_inactive();
+        self.tend_tabs();
+        self.look_again();
         if self.ui_dirty.get() {
             // Tabs may have changed too; save_all compares before writing.
             self.save_at.get_or_insert(Instant::now() + SAVE_DELAY);
@@ -4109,7 +4701,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // Sleep until something is due, or for good.
         let next = [
-            self.next_suspend(),
+            self.next_tab_step(),
+            self.more.next_look(),
             self.save_at,
             self.quit_at,
             slide_at,
@@ -4227,7 +4820,13 @@ fn main() {
         }
         (std::env::temp_dir().join(name), url, quiet)
     });
-    std::thread::spawn(remove_old_silent_profiles);
+    // Decided before any thread runs, because it takes the choice out of the environment.
+    let base = config::base_dir();
+    profiles::current(&base);
+    std::thread::spawn(move || {
+        remove_old_silent_profiles();
+        profiles::sweep(&base);
+    });
     run(silent.as_ref().map(|(dir, url, quiet)| (dir.as_path(), url.clone(), *quiet)), None, false);
     if let Some((dir, _, _)) = silent {
         // The browser engine needs a moment to let go of its files.
@@ -4276,13 +4875,51 @@ fn run(silent: Option<(&Path, String, bool)>, headless: Option<Headless>, mcp: b
     if let Err(err) = event_loop.run_app(&mut app) {
         eprintln!("tern: event loop error: {err}");
     }
+    // Switching profiles: everything is saved, so the other profile can open now.
+    let (relaunch, cli_dir) = (app.more.relaunch.take(), app.cli_dir.clone());
+    if let Some(profile) = relaunch {
+        drop(app);
+        let started = std::env::current_exe().and_then(|exe| Command::new(exe).env(profiles::ENV, profile).spawn());
+        if let Err(err) = started {
+            window_frame::error_box(&format!("The other profile could not be opened: {err}\n\nPlease start Tern again."));
+        }
+    }
     // The throwaway profile of a CLI / MCP run goes away with the process.
-    if let Some(dir) = app.cli_dir.clone() {
+    if let Some(dir) = cli_dir {
         for _ in 0..12 {
             if std::fs::remove_dir_all(&dir).is_ok() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(250));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_tabs_sleep_then_unload() {
+        let mut tab = Tab::new(1, "https://a.com/".into(), "a".into(), false);
+        let at = |tab: &Tab, secs: u64| tab.last_active + Duration::from_secs(secs);
+        assert_eq!(rest_step(60, 300, &tab), Some((at(&tab, 60), Rest::Check)));
+        // Sleeping is off, but the page is still asked and frozen right before it is unloaded.
+        assert_eq!(rest_step(0, 300, &tab), Some((at(&tab, 300), Rest::Check)));
+        assert_eq!(rest_step(600, 300, &tab), Some((at(&tab, 300), Rest::Check)));
+        assert_eq!(rest_step(0, 0, &tab), None);
+
+        // The engine refused: never unloaded, only asked again.
+        tab.asleep = true;
+        tab.retry_at = Some(at(&tab, 120));
+        assert_eq!(rest_step(60, 100, &tab), Some((at(&tab, 120), Rest::Sleep)));
+
+        tab.frozen = true;
+        tab.retry_at = None;
+        assert_eq!(rest_step(60, 300, &tab), Some((at(&tab, 300), Rest::Unload)));
+        assert_eq!(rest_step(60, 0, &tab), None);
+        // Unsaved input.
+        tab.keep = true;
+        assert_eq!(rest_step(60, 300, &tab), None);
     }
 }

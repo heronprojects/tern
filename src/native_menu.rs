@@ -10,14 +10,52 @@ pub enum Entry<'a> {
     /// Command id (non-zero), label, enabled.
     Item(u32, &'a str, bool),
     Separator,
+    /// Text only.
+    Label(String),
+    /// Command id, label, checked.
+    Check(u32, String, bool),
+    Sub(String, Vec<Entry<'a>>),
+}
+
+/// Fills a menu. Submenus are destroyed together with it.
+unsafe fn fill(menu: isize, entries: &[Entry<'_>]) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    };
+    // A single & would underline the next letter.
+    let wide = |label: &str| label.replace('&', "&&").encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    for entry in entries {
+        match entry {
+            Entry::Item(id, label, enabled) => {
+                let flags = if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+                AppendMenuW(menu, flags, *id as usize, wide(label).as_ptr());
+            }
+            Entry::Separator => {
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            }
+            Entry::Label(label) => {
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(label).as_ptr());
+            }
+            Entry::Check(id, label, checked) => {
+                let flags = if *checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+                AppendMenuW(menu, flags, *id as usize, wide(label).as_ptr());
+            }
+            Entry::Sub(label, entries) => {
+                let sub = CreatePopupMenu();
+                if sub != 0 {
+                    fill(sub, entries);
+                    AppendMenuW(menu, MF_POPUP, sub as usize, wide(label).as_ptr());
+                }
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
 pub fn popup(window: &Window, dark: bool, entries: &[Entry<'_>]) -> Option<u32> {
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW,
-        SetForegroundWindow, TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN,
+        CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow, TrackPopupMenu, TPM_LEFTALIGN,
         TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_NULL,
     };
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -34,18 +72,7 @@ pub fn popup(window: &Window, dark: bool, entries: &[Entry<'_>]) -> Option<u32> 
         if menu == 0 {
             return None;
         }
-        for entry in entries {
-            match entry {
-                Entry::Item(id, label, enabled) => {
-                    let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
-                    let flags = if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
-                    AppendMenuW(menu, flags, *id as usize, wide.as_ptr());
-                }
-                Entry::Separator => {
-                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                }
-            }
-        }
+        fill(menu, entries);
         let mut point = POINT { x: 0, y: 0 };
         GetCursorPos(&mut point);
         // Required so the menu closes when the user clicks elsewhere.

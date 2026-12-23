@@ -389,6 +389,12 @@
     font-size: 12px;
   }
   #addr-id.insecure { color: var(--warn); }
+  #addr-id.site:hover { color: var(--text); background: var(--hover); }
+  #nav-downloads.busy { color: var(--accent); }
+  #nav-downloads { position: relative; }
+  #dl-count { position: absolute; right: 2px; bottom: 1px; font-family: var(--font); font-size: 9px; font-weight: 700; }
+  #status-tor.direct { background: var(--text); color: #000000; font-weight: 600; }
+  #status-profile:hover { background: var(--hover); color: var(--text); }
 
   #address {
     flex: 1 1 auto;
@@ -555,6 +561,21 @@
   .findbtn:active { background: var(--pressed); }
   #find-space { flex: 1 1 auto; }
 
+  /* ---------------- Question bar (permissions, pop-ups, downloads without a folder) ---------------- */
+  #askbar {
+    height: var(--find-h);
+    flex: 0 0 var(--find-h);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px 0 12px;
+    background: var(--popup);
+    box-shadow: inset 0 -1px 0 var(--line), inset 3px 0 0 var(--accent);
+  }
+  #askbar.hidden { display: none; }
+  #ask-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #askbar .as-btn { height: 26px; padding: 0 12px; white-space: nowrap; }
+
   /* ---------------- Page area (covered by the tab's own WebView) ---------------- */
   #middle { flex: 1 1 auto; min-height: 0; background: var(--toolbar); }
 
@@ -563,7 +584,7 @@
     position: absolute;
     right: 0;
     bottom: var(--status-h);
-    top: calc(var(--tab-h) + var(--nav-h));
+    top: calc(var(--tab-h) + var(--nav-h) + var(--bars, 0) * var(--find-h));
     width: var(--assistant-w, 340px);
     display: flex;
     flex-direction: column;
@@ -572,7 +593,6 @@
     z-index: 2;
   }
   #assistant.hidden { display: none; }
-  body.finding #assistant { top: calc(var(--tab-h) + var(--nav-h) + var(--find-h)); }
   .as-head { flex: 0 0 38px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--sep); }
   .as-head b { flex: 1; font-weight: 600; font-size: 1.05em; }
   #as-page.on { color: var(--accent); }
@@ -758,7 +778,9 @@
     <button class="navbtn ic loud" id="nav-silent" title="Open Silent Tern (Ctrl+Shift+N)" aria-label="Open Silent Tern">&#xE727;</button>
     <button class="navbtn ic loud" id="nav-bookmarks" title="Bookmarks" aria-label="Bookmarks">&#xE728;</button>
     <button class="navbtn ic loud" id="nav-history" title="History" aria-label="History">&#xE81C;</button>
+    <button class="navbtn ic loud" id="nav-downloads" title="Downloads" aria-label="Downloads">&#xE896;<span id="dl-count"></span></button>
     <button class="navbtn ic loud" id="nav-settings" title="Settings" aria-label="Settings">&#xE713;</button>
+    <button class="navbtn ic" id="nav-menu" title="Main menu" aria-label="Main menu">&#xE712;</button>
   </div>
 
   <div id="drawer" class="hidden">
@@ -775,6 +797,12 @@
     <button class="findbtn ic" id="find-next" title="Next match (Enter)">&#xE70D;</button>
     <div id="find-space"></div>
     <button class="findbtn ic" id="find-close" title="Close (Esc)">&#xE8BB;</button>
+  </div>
+
+  <div id="askbar" class="hidden" role="alert">
+    <span id="ask-text"></span>
+    <span id="ask-choices"></span>
+    <button class="findbtn ic" id="ask-close" title="Not now">&#xE8BB;</button>
   </div>
 
   <div id="middle"></div>
@@ -797,6 +825,7 @@
     <span id="status-pin" class="cell hidden"><span class="ic">&#xE718;</span>Pinned</span>
     <span id="status-zoom" class="cell hidden"></span>
     <span id="status-tabs" class="cell"></span>
+    <span id="status-profile" class="cell loud" title="Active profile (click to switch)"></span>
     <div id="toast" class="hidden"></div>
   </div>
 </div>
@@ -818,7 +847,8 @@
     home: "\uE80F", settings: "\uE713", download: "\uE896"
   };
 
-  var PAGE_ICON = { start: G.home, settings: G.settings, history: G.history, bookmarks: G.star, passwords: G.key, update: G.download };
+  var PAGE_ICON = { start: G.home, settings: G.settings, history: G.history, bookmarks: G.star, passwords: G.key, update: G.download,
+    downloads: G.download, shortcuts: "\uE71D", privacy: G.lock, tutorial: "\uE7BE", memory: "\uE950" };
   var MAX_ROWS = 12;
 
   var state = {
@@ -981,7 +1011,7 @@
       el.classList.toggle("suspended", !!tab.suspended);
       var tip = (tab.title || tab.url || "") +
         (tab.url && tab.url !== tab.title ? "\n" + tab.url : "") +
-        (tab.suspended ? "\n(unloaded to save memory)" : "");
+        (tab.suspended ? "\n(unloaded to save memory)" : tab.asleep ? "\n(asleep to save memory)" : "");
       if (el.title !== tip) el.title = tip;
       setHtml(el.querySelector(".tab-fav"), favHtml(tab));
       setHtml(el.querySelector(".tab-title"), esc(tab.title || "New Tab"));
@@ -1147,6 +1177,17 @@
   on("nav-find", function () { send({ type: "find_open" }); });
   on("nav-bookmarks", function () { send({ type: "navigate", url: "tern://bookmarks" }); });
   on("nav-history", function () { send({ type: "navigate", url: "tern://history" }); });
+  on("nav-downloads", function () { send({ type: "action", action: "downloads" }); });
+  on("nav-menu", function () { send({ type: "app_menu" }); });
+  on("status-profile", function () { send({ type: "profile_menu" }); });
+  addrIdEl.addEventListener("mousedown", function (e) { e.preventDefault(); });
+  on("addr-id", function () { if (isWeb(state.url)) { if (addressFocused) closeDrawer(); send({ type: "site_menu" }); } });
+  function answer(choice) { if (state.prompt) send({ type: "prompt", id: state.prompt.id, choice: choice }); }
+  on("ask-close", function () { answer(null); });
+  $("ask-choices").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-choice]");
+    if (b) answer(Number(b.getAttribute("data-choice")));
+  });
   on("nav-settings", function () { send({ type: "navigate", url: "tern://settings" }); });
   starEl.addEventListener("mousedown", function (e) { e.preventDefault(); });
   on("addr-star", function () { send({ type: "toggle_bookmark" }); });
@@ -1442,15 +1483,20 @@
       addrIdEl.title = "Built-in page";
     } else if (/^https:/i.test(url)) {
       addrIdEl.innerHTML = '<span class="ic">' + G.lock + '</span>';
-      addrIdEl.title = "Secure connection (HTTPS)";
+      addrIdEl.title = "Secure connection (HTTPS). Click for the website menu.";
     } else if (/^http:/i.test(url)) {
       addrIdEl.innerHTML = '<span class="ic">' + G.info + '</span>';
       addrIdEl.className = "insecure";
-      addrIdEl.title = "Not secure (HTTP)";
+      addrIdEl.title = "Not secure (HTTP). Click for the website menu.";
     } else {
       addrIdEl.innerHTML = '<span class="ic">' + G.globe + '</span>';
       addrIdEl.title = "";
     }
+    if (state.direct && !addressFocused) {
+      addrIdEl.innerHTML = '<span class="ic">\uE7BA</span>';
+      addrIdEl.title = "Website exception: normal connection, not Tor. Click for the website menu.";
+    }
+    addrIdEl.classList.toggle("site", isWeb(url) && !addressFocused);
   }
 
   // ---------------- Tern Assistant ----------------
@@ -1569,7 +1615,19 @@
     $("appicon").title = next.silent ? "Silent Tern" : "Tern";
     $("assistant").classList.toggle("hidden", !next.assistant_open);
     $("nav-assistant").classList.toggle("on", !!next.assistant_open);
-    document.body.classList.toggle("finding", !!next.find_open);
+    s.setProperty("--bars", (next.find_open ? 1 : 0) + (next.prompt ? 1 : 0));
+    var ask = next.prompt;
+    $("askbar").classList.toggle("hidden", !ask);
+    if (ask) {
+      $("ask-text").textContent = $("ask-text").title = ask.text;
+      setHtml($("ask-choices"), ask.choices.map(function (c, i) {
+        return '<button class="as-btn plain" type="button" data-choice="' + i + '">' + esc(c) + "</button>";
+      }).join(" "));
+    }
+    $("nav-downloads").classList.toggle("busy", next.downloads > 0);
+    $("nav-downloads").title = next.downloads > 0 ? "Downloads (" + next.downloads + " running)" : "Downloads";
+    $("dl-count").textContent = next.downloads > 0 ? next.downloads : "";
+    $("status-profile").textContent = "Profile: " + (next.profile || "");
     if (next.font_family) s.setProperty("--font", next.font_family);
     var theme = next.theme === "light" ? "light" : "dark";
     root.setAttribute("data-theme", theme);
@@ -1581,7 +1639,9 @@
   function renderStatus() {
     statusUrlEl.textContent = state.url || "";
     var tor = state.tor;
-    $("status-tor").textContent = !tor ? "" : tor.phase === "ready" ? "Tor connected" :
+    $("status-tor").classList.toggle("direct", !!state.direct);
+    $("status-tor").title = state.direct ? "This website is an exception. It sees your real IP address." : "";
+    $("status-tor").textContent = !tor ? "" : state.direct ? "Normal connection, not Tor" : tor.phase === "ready" ? "Tor connected" :
       tor.phase === "error" ? "Tor is not running" : tor.detail + " " + tor.progress + "%";
     $("nav-back").disabled = !state.can_back;
     $("nav-forward").disabled = !state.can_forward;

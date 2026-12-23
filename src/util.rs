@@ -6,8 +6,16 @@ pub const HISTORY_URL: &str = "tern://history";
 pub const BOOKMARKS_URL: &str = "tern://bookmarks";
 pub const PASSWORDS_URL: &str = "tern://passwords";
 pub const UPDATE_URL: &str = "tern://update";
+pub const MEMORY_URL: &str = "tern://memory";
 pub const BRAND: &str = "Tern";
-pub const INTERNAL_URLS: [&str; 6] = [START_URL, SETTINGS_URL, HISTORY_URL, BOOKMARKS_URL, PASSWORDS_URL, UPDATE_URL];
+pub const DOWNLOADS_URL: &str = "tern://downloads";
+pub const SHORTCUTS_URL: &str = "tern://shortcuts";
+pub const PRIVACY_URL: &str = "tern://privacy";
+pub const TUTORIAL_URL: &str = "tern://tutorial";
+pub const INTERNAL_URLS: [&str; 11] = [
+    START_URL, SETTINGS_URL, HISTORY_URL, BOOKMARKS_URL, PASSWORDS_URL, UPDATE_URL, MEMORY_URL, DOWNLOADS_URL,
+    SHORTCUTS_URL, PRIVACY_URL, TUTORIAL_URL,
+];
 
 /// WebView2 cannot load custom schemes, so tern://start is served as http://ternui.start/ by a
 /// handler inside the app. Nothing goes over the network.
@@ -16,7 +24,10 @@ const PAGE_PREFIX: &str = "http://ternui.";
 
 pub fn to_webview_url(url: &str) -> String {
     match url.strip_prefix("tern://") {
-        Some(name) => format!("{PAGE_PREFIX}{name}/"),
+        Some(name) => match name.split_once('#') {
+            Some((name, place)) => format!("{PAGE_PREFIX}{name}/#{place}"),
+            None => format!("{PAGE_PREFIX}{name}/"),
+        },
         None => url.to_string(),
     }
 }
@@ -62,12 +73,12 @@ pub fn resolve_url(input: &str, settings: &Settings) -> String {
     }
     let lower = text.to_lowercase();
     if let Some(rest) = lower.strip_prefix("tern:").or_else(|| lower.strip_prefix("rqute:")) {
-        let url = format!("tern://{}", rest.trim_matches('/'));
-        return INTERNAL_URLS
-            .into_iter()
-            .find(|known| *known == url)
-            .unwrap_or(START_URL)
-            .to_string();
+        // tern://settings#downloads opens a page at one of its sections.
+        let (name, place) = rest.split_once('#').unwrap_or((rest, ""));
+        let url = format!("tern://{}", name.trim_matches('/'));
+        let known = INTERNAL_URLS.into_iter().find(|known| *known == url).unwrap_or(START_URL);
+        let named = known == url && !place.is_empty() && place.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        return if named { format!("{known}#{place}") } else { known.to_string() };
     }
     if lower == "about:blank" {
         return lower;
@@ -180,6 +191,8 @@ mod tests {
             ("192.168.0.1", "http://192.168.0.1"),
             ("rqute://settings", SETTINGS_URL),
             ("tern:history", HISTORY_URL),
+            ("tern://settings#exceptions", "tern://settings#exceptions"),
+            ("tern://settings/#\"x", SETTINGS_URL),
             ("C:\\a b.html", "file:///C:/a b.html"),
             ("3.14", "https://duckduckgo.com/?q=3.14"),
             ("what is a.b", "https://duckduckgo.com/?q=what%20is%20a.b"),
@@ -187,6 +200,8 @@ mod tests {
         ] {
             assert_eq!(resolve_url(input, &settings), url, "{input}");
         }
+        assert_eq!(to_webview_url("tern://settings#a"), "http://ternui.settings/#a");
+        assert_eq!(from_webview_url("http://ternui.settings/#a"), SETTINGS_URL);
         for url in INTERNAL_URLS {
             assert_eq!(from_webview_url(&to_webview_url(url)), url);
         }

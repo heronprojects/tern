@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::config::{Bookmark, HistoryEntry, Settings, KEY_ACTIONS};
+use crate::shortcuts::Shortcut;
 use crate::util::html_escape;
 
 pub struct PageContext<'a> {
@@ -36,6 +37,7 @@ const DARK_VARS: &str = r#"
     --link: #8bbcff;
     --danger: #ff7b6e;
     --ok: #6cc884;
+    --warn: #e8a03c;
     color-scheme: dark;
 "#;
 
@@ -57,6 +59,7 @@ const LIGHT_VARS: &str = r#"
     --link: #0b57c2;
     --danger: #c42b1c;
     --ok: #1e7d36;
+    --warn: #a35f00;
     color-scheme: light;
 "#;
 
@@ -181,6 +184,20 @@ const BASE_CSS: &str = r#"
   .item .x:hover { background: var(--hover); color: var(--danger); }
   .empty { padding: 40px 0; text-align: center; color: var(--faint); }
   .empty .ic { display: block; font-size: 28px; margin-bottom: 12px; }
+  .warn { color: var(--warn); }
+
+  /* dialogs (ui/dialog.js) */
+  .dlg { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.45); }
+  .dlg form { width: 460px; max-width: calc(100% - 40px); max-height: calc(100% - 40px); overflow-y: auto; padding: 20px 22px; background: var(--bg); border: 1px solid var(--line); border-radius: 2px; }
+  .dlg h2 { margin: 0 0 14px; font-size: 1.2em; font-weight: 600; }
+  .dlg p { margin: 0 0 12px; line-height: 1.5; }
+  .dlg-field { display: block; flex: 1; margin-bottom: 12px; color: var(--muted); }
+  .dlg-field input, .dlg-field select { display: block; width: 100%; margin-top: 5px; }
+  .dlg-row { display: flex; gap: 12px; }
+  .dlg-check { display: flex; gap: 10px; margin-bottom: 12px; }
+  .dlg-check small { display: block; margin-top: 2px; color: var(--faint); }
+  .dlg-err { min-height: 18px; color: var(--danger); }
+  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 "#;
 
 /// Shared helper script: IPC + link opening + favicon fallback.
@@ -216,6 +233,49 @@ const BASE_JS: &str = r#"
     el.addEventListener("mousedown", function (e) { if (e.button === 1) e.preventDefault(); });
   }
 "#;
+
+const DIALOG_JS: &str = include_str!("../ui/dialog.js");
+
+/// "ctrl+shift+t" as people write it: "Ctrl+Shift+T".
+fn pretty_keys(combo: &str) -> String {
+    combo
+        .split('+')
+        .map(|key| match key {
+            "plus" => "+".into(),
+            "minus" => "-".into(),
+            _ => key.chars().take(1).flat_map(char::to_uppercase).chain(key.chars().skip(1)).collect::<String>(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// Downloads, shortcuts and privacy: fixed pages that ask Tern for their data.
+fn live_page(ctx: &PageContext<'_>, title: &str, body: &str) -> String {
+    page(ctx, title, "", &body.replace("__BASE_JS__", BASE_JS).replace("__DIALOG_JS__", DIALOG_JS))
+}
+
+pub fn downloads_page(ctx: &PageContext<'_>) -> String {
+    live_page(ctx, "Downloads", include_str!("../ui/downloads.html"))
+}
+
+pub fn shortcuts_page(ctx: &PageContext<'_>) -> String {
+    live_page(ctx, "Shortcuts", include_str!("../ui/shortcuts.html"))
+}
+
+pub fn privacy_page(ctx: &PageContext<'_>) -> String {
+    live_page(ctx, "Privacy", include_str!("../ui/privacy.html"))
+}
+
+/// The tutorial shows the shortcuts as they are set right now.
+pub fn tutorial_page(ctx: &PageContext<'_>, settings: &Settings) -> String {
+    let combo = |action: &str| pretty_keys(settings.keybindings.get(action).map_or("", String::as_str));
+    let keys: Vec<_> = KEY_ACTIONS.iter().map(|(id, label)| json!({ "label": label, "combo": combo(id) })).collect();
+    let mut body = include_str!("../ui/tutorial.html").replace("__BASE_JS__", BASE_JS).replace("__KEYS__", &script_json(&keys));
+    for (id, _) in KEY_ACTIONS {
+        body = body.replace(&format!("__K_{id}__"), &html_escape(&combo(id)));
+    }
+    page(ctx, "Tutorial", SETTINGS_CSS, &body)
+}
 
 fn font_stack(font_family: &str) -> String {
     let custom = font_family.trim().replace(['"', '\'', ';', '{', '}'], "");
@@ -330,6 +390,10 @@ const START_CSS: &str = r#"
   .tile .fav { flex: 0 0 16px; display: flex; }
   .tile .fav img { width: 16px; height: 16px; }
   .tile span.t { overflow: hidden; text-overflow: ellipsis; }
+  .tile.add { justify-content: center; background: transparent; border-style: dashed; color: var(--faint); }
+  .label { display: flex; }
+  .label a { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; cursor: default; }
+  .label a:hover { color: var(--text); text-decoration: underline; }
   .foot {
     flex: 0 0 auto;
     display: flex;
@@ -351,6 +415,7 @@ pub fn start_page(
     search_engine: &str,
     bookmarks: &[Bookmark],
     history: &[HistoryEntry],
+    shortcuts: &[Shortcut],
 ) -> String {
     let (label, items): (&str, Vec<_>) = if bookmarks.is_empty() {
         let mut seen = Vec::<&str>::new();
@@ -386,6 +451,7 @@ pub fn start_page(
     <span class="ic">&#xE721;</span>
     <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Search __ENGINE__ or type an address">
   </div>
+  <div id="shortcuts"></div>
   <div id="tiles-wrap"></div>
 </div>
 <div class="foot">
@@ -396,10 +462,12 @@ pub fn start_page(
   <span><kbd>Ctrl+Shift+N</kbd> Silent Tern</span>
   <span><kbd>Ctrl+Shift+A</kbd> Assistant</span>
   <span class="sep"></span>
+  <a data-nav="tern://downloads">Downloads</a>
   <a data-nav="tern://bookmarks">Bookmarks</a>
   <a data-nav="tern://history">History</a>
   <a data-nav="tern://passwords">Passwords</a>
-  <a data-nav="tern://update">Updates</a>
+  <a data-nav="tern://privacy">Privacy</a>
+  <a data-nav="tern://tutorial">Tutorial</a>
   <a data-nav="tern://settings">Settings</a>
 </div>
 <script>
@@ -420,6 +488,16 @@ pub fn start_page(
       bindOpen(el, ITEMS[Number(el.getAttribute("data-i"))].url);
     });
   }
+  // Shortcuts, in the order of tern://shortcuts.
+  var CUTS = __SHORTCUTS__, cuts = document.getElementById("shortcuts");
+  cuts.innerHTML = '<div class="label">Shortcuts<a data-nav="tern://shortcuts">Manage</a></div><div class="tiles">' + CUTS.map(function (it, i) {
+    var icon = it.icon ? '<img alt="" src="' + esc(it.icon) + '" onerror="this.remove()">' : favHtml(it.url);
+    return '<div class="tile" data-i="' + i + '" title="' + esc(it.url) + '"><span class="fav">' + icon + '</span><span class="t">' + esc(it.name) + '</span></div>';
+  }).join("") + '<div class="tile add">+ Add shortcut</div></div>';
+  Array.prototype.forEach.call(cuts.querySelectorAll("[data-i]"), function (el) {
+    bindOpen(el, CUTS[Number(el.getAttribute("data-i"))].url);
+  });
+  cuts.querySelector(".add").addEventListener("click", function () { send({ type: "add_shortcut" }); });
   var input = document.getElementById("q");
   input.addEventListener("keydown", function (e) {
     if (e.key === "Enter") {
@@ -440,6 +518,7 @@ pub fn start_page(
         .replace("__ENGINE__", engine_name(search_engine))
         .replace("__BASE_JS__", BASE_JS)
         .replace("__LABEL__", &script_json(label))
+        .replace("__SHORTCUTS__", &script_json(&shortcuts[..shortcuts.len().min(15)]))
         .replace("__ITEMS__", &script_json(&items));
     page(ctx, "Start", START_CSS, &body)
 }
@@ -476,6 +555,7 @@ const SILENT_CSS: &str = r#"
   ul { margin: 0; padding: 0; list-style: none; }
   li { padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
   .foot { margin-top: 26px; color: var(--faint); line-height: 1.6; }
+  .direct { margin: 26px 0 0; padding: 10px 14px; border: 1px solid var(--text); overflow-wrap: anywhere; }
 "#;
 
 /// Start page of Silent Tern: connection state and what websites get to see.
@@ -484,7 +564,16 @@ pub fn silent_page(
     search_engine: &str,
     identity: &[(&str, String)],
     tor: &serde_json::Value,
+    direct: &[&str],
 ) -> String {
+    let exceptions = if direct.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p class=\"direct\">These website exceptions use your normal connection and see your real IP address: <b>{}</b></p>",
+            html_escape(&direct.join(", "))
+        )
+    };
     let rows: String = identity
         .iter()
         .map(|(label, value)| format!("<tr><td>{}</td><td>{}</td></tr>", html_escape(label), html_escape(value)))
@@ -504,6 +593,7 @@ pub fn silent_page(
       <li>Settings and Tern Assistant</li>
     </ul></div>
   </div>
+  __EXCEPTIONS__
   <div class="foot">Your real IP address is hidden by the Tor network, so pages load slower and some sites show extra checks.
     If you log in somewhere, that site still knows who you are. You get a new identity every time you open Silent Tern.</div>
 </div>
@@ -533,6 +623,7 @@ pub fn silent_page(
         .replace("__ICON__", ctx.icon_url)
         .replace("__ENGINE__", engine_name(search_engine))
         .replace("__ROWS__", &rows)
+        .replace("__EXCEPTIONS__", &exceptions)
         .replace("__BASE_JS__", BASE_JS)
         .replace("__TOR__", &script_json(tor));
     page(ctx, "Silent Tern", SILENT_CSS, &body)
@@ -567,6 +658,24 @@ const SETTINGS_CSS: &str = r#"
   .side button.nav .ic { width: 16px; font-size: 13px; }
   .side button.nav:hover { background: var(--hover); color: var(--text); }
   .side button.nav.on { color: var(--text); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .side { overflow-y: auto; }
+  .side button.nav { flex: 0 0 auto; }
+  section h3 { margin: 18px 0 4px; font-size: 1em; font-weight: 600; scroll-margin-top: 20px; }
+  section h3 + p { margin: 0 0 10px; color: var(--muted); line-height: 1.5; }
+  .none { padding: 18px 16px; color: var(--faint); }
+  .under { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .under input { width: 260px; }
+  .tag { margin-left: 6px; padding: 0 6px; border: 1px solid var(--accent); border-radius: 2px; color: var(--link); font-size: 0.85em; }
+  .onoff { display: flex; align-items: center; gap: 6px; }
+  #dl-dir { color: var(--text); user-select: text; overflow-wrap: anywhere; }
+  #dl-problem { color: var(--danger); }
+  .site { border-bottom: 1px solid var(--line-soft); padding: 10px 16px; }
+  .site:last-child { border-bottom: 0; }
+  .site summary { cursor: default; }
+  .site summary span { margin-left: 12px; color: var(--faint); font-size: 0.92em; }
+  .perm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin: 12px 0; }
+  .perm-grid label { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); }
+  .perm-grid select { width: 100px; }
   .side .path {
     margin-top: auto;
     padding: 0 20px;
@@ -652,6 +761,10 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
     <button class="nav" data-sec="search"><span class="ic">&#xE721;</span>Search and startup</button>
     <button class="nav" data-sec="tabs"><span class="ic">&#xE8A9;</span>Tabs and memory</button>
     <button class="nav" data-sec="privacy"><span class="ic">&#xE72E;</span>Privacy</button>
+    <button class="nav" data-sec="downloads"><span class="ic">&#xE896;</span>Downloads</button>
+    <button class="nav" data-sec="permissions"><span class="ic">&#xE8D7;</span>Permissions</button>
+    <button class="nav" data-sec="silent"><span class="ic">&#xE727;</span>Silent Tern</button>
+    <button class="nav" data-sec="profiles"><span class="ic">&#xE77B;</span>Profiles</button>
     <button class="nav" data-sec="keys"><span class="ic">&#xE765;</span>Keyboard</button>
     <div class="path" title="Settings folder">__CONFIG_DIR__</div>
   </nav>
@@ -685,17 +798,23 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
           <div class="ctl"><input id="homepage" type="text" spellcheck="false" placeholder="tern://start"></div></div>
         <div class="set"><div class="txt"><label for="restore_session">Restore tabs on startup</label><small>Reopen the tabs from the last session.</small></div>
           <div class="ctl"><input id="restore_session" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label for="show_tutorial">Open the tutorial on startup</label><small>A second tab next to the start page. It is always at tern://tutorial.</small></div>
+          <div class="ctl"><input id="show_tutorial" type="checkbox"></div></div>
       </div>
     </section>
 
     <section id="tabs">
       <h2>Tabs and memory</h2>
-      <p>Background tabs are unloaded after a while to save memory. Pinned tabs are never unloaded.</p>
+      <p>Background tabs first sleep, then they are unloaded to save memory. Pinned tabs do neither.</p>
       <div class="card">
-        <div class="set"><div class="txt"><label for="suspend_timeout_secs">Unload inactive tabs after</label><small>0 keeps every tab loaded.</small></div>
+        <div class="set"><div class="txt"><label for="sleep_timeout_secs">Put inactive tabs to sleep after</label><small>The page stays exactly as it is, but its scripts pause. 0 turns this off.</small></div>
+          <div class="ctl"><input id="sleep_timeout_secs" type="number" min="0" max="86400" step="30"><span class="unit">seconds</span></div></div>
+        <div class="set"><div class="txt"><label for="suspend_timeout_secs">Unload inactive tabs after</label><small>Loads again when you return, at the same place. Tabs with text you typed stay loaded. 0 keeps every tab loaded.</small></div>
           <div class="ctl"><input id="suspend_timeout_secs" type="number" min="0" max="86400" step="30"><span class="unit">seconds</span></div></div>
         <div class="set"><div class="txt"><label for="keep_audio_tabs">Keep tabs playing audio loaded</label><small>Music and video keep playing in the background.</small></div>
           <div class="ctl"><input id="keep_audio_tabs" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label>Memory use</label><small>What every part of Tern uses right now.</small></div>
+          <div class="ctl"><button class="btn" data-nav="tern://memory">Open</button></div></div>
       </div>
     </section>
 
@@ -707,6 +826,8 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
           <div class="ctl"><input id="block_trackers" type="checkbox"></div></div>
         <div class="set"><div class="txt"><label for="captcha_helper">Auto-tick CAPTCHA boxes</label><small>Clicks the "I am human" box in Cloudflare Turnstile, Google reCAPTCHA and hCaptcha when it shows up. It cannot solve picture puzzles.</small></div>
           <div class="ctl"><input id="captcha_helper" type="checkbox"></div></div>
+        <div class="set"><div class="txt"><label>Privacy dashboard</label><small>Blocked trackers, cookies and storage of every website.</small></div>
+          <div class="ctl"><button class="btn" data-nav="tern://privacy">Open</button></div></div>
         <div class="set"><div class="txt"><label>Browsing data</label><small>Cache, cookies and site storage. You will be signed out of websites.</small></div>
           <div class="ctl"><button class="btn danger" data-clear="cache">Clear browsing data</button></div></div>
         <div class="set"><div class="txt"><label>History</label><small>Pages you visited, used for address bar suggestions.</small></div>
@@ -717,6 +838,47 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
           <div class="ctl"><button class="btn" data-nav="tern://update">Check for updates</button></div></div>
       </div>
     </section>
+
+    <div id="live">
+    <section id="downloads">
+      <h2>Downloads</h2>
+      <p>Changes here and in the next three sections apply at once.</p>
+      <div class="card">
+        <div class="set"><div class="txt"><label>Download location</label><small id="dl-dir"></small><small id="dl-problem"></small></div>
+          <div class="ctl"><button class="btn primary" data-do="dl-choose">Change</button><button class="btn" id="dl-reset" data-do="dl-reset">Restore default</button></div></div>
+        <div class="set"><div class="txt"><label>Download list</label><small>Files you already downloaded stay where they are when you change the location.</small></div>
+          <div class="ctl"><button class="btn" data-do="dl-open">Open</button></div></div>
+      </div>
+    </section>
+
+    <section id="permissions">
+      <h2>Permissions</h2>
+      <p>What each website may do. Everything that is not listed here asks first.</p>
+      <div class="card" id="perm-list"></div>
+      <div class="under"><button class="btn primary" data-do="perm-add">Add website</button><input id="perm-filter" type="search" placeholder="Search websites" spellcheck="false"></div>
+    </section>
+
+    <section id="silent">
+      <h2>Silent Tern</h2>
+      <p>The window that browses through Tor and keeps nothing.</p>
+      <div class="card">
+        <div class="set"><div class="txt"><label>Open Silent Tern</label><small>This window closes when it opens.</small></div>
+          <div class="ctl"><button class="btn" data-do="silent">Open</button></div></div>
+      </div>
+      <h3 id="exceptions">Website Exceptions</h3>
+      <p>Every website in Silent Tern uses Tor. Websites that do not work that way can use your normal internet connection instead.
+        <span class="warn">An enabled exception shows your real public IP address to that website.</span></p>
+      <div class="card" id="ex-list"></div>
+      <div class="under"><button class="btn primary" data-do="ex-add">Add website</button></div>
+    </section>
+
+    <section id="profiles">
+      <h2>Profiles</h2>
+      <p>Each profile has its own history, bookmarks, shortcuts, cookies, website storage, permissions, settings, password vault and tabs.</p>
+      <div class="card" id="pr-list"></div>
+      <div class="under"><button class="btn primary" data-do="pr-add">New profile</button></div>
+    </section>
+    </div>
 
     <section id="keys">
       <h2>Keyboard</h2>
@@ -744,7 +906,7 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
   var S = __SETTINGS__;
   var KEYS = __KEYS__;
   var FIELDS = ["theme", "font_family", "ui_scale", "compact_mode", "search_engine", "custom_search_url",
-    "homepage", "restore_session", "suspend_timeout_secs", "keep_audio_tabs", "block_trackers", "show_scrollbars", "captcha_helper"];
+    "homepage", "restore_session", "sleep_timeout_secs", "suspend_timeout_secs", "keep_audio_tabs", "block_trackers", "show_scrollbars", "captcha_helper", "show_tutorial"];
   var $ = function (id) { return document.getElementById(id); };
   var msg = $("msg");
   var msgTimer = null;
@@ -777,8 +939,10 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
     });
     var scale = parseFloat(out.ui_scale);
     out.ui_scale = isFinite(scale) ? Math.min(1.5, Math.max(0.75, scale)) : 1;
-    var t = parseInt(out.suspend_timeout_secs, 10);
-    out.suspend_timeout_secs = isFinite(t) && t > 0 ? t : 0;
+    ["sleep_timeout_secs", "suspend_timeout_secs"].forEach(function (f) {
+      var t = parseInt(out[f], 10);
+      out[f] = isFinite(t) && t > 0 ? t : 0;
+    });
     out.keybindings = {};
     document.querySelectorAll("[data-key]").forEach(function (inp) {
       out.keybindings[inp.getAttribute("data-key")] = inp.value.trim().toLowerCase();
@@ -809,10 +973,10 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
     });
   }
 
-  document.addEventListener("input", function (e) { if (e.target.closest("main")) markDirty(true); });
+  document.addEventListener("input", function (e) { if (e.target.closest("main") && !e.target.closest('#live')) markDirty(true); });
   document.addEventListener("change", function (e) {
     if (e.target.id === "search_engine") syncCustom();
-    if (e.target.closest("main")) markDirty(true);
+    if (e.target.closest("main") && !e.target.closest('#live')) markDirty(true);
   });
   $("revert").addEventListener("click", function () { load(); say("", false); });
   $("save").addEventListener("click", function () {
@@ -842,6 +1006,9 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
     b.addEventListener("click", function () { open(b.getAttribute("data-nav"), false); });
   });
 
+  __DIALOG_JS__
+  __LIVE_JS__
+
   // Sidebar: scroll to a section, highlight the section in view.
   var navs = Array.prototype.slice.call(document.querySelectorAll("button.nav"));
   navs.forEach(function (b) {
@@ -866,6 +1033,8 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
         .replace("__VERSION__", env!("CARGO_PKG_VERSION"))
         .replace("__BASE_JS__", BASE_JS)
         .replace("__KEYS__", &script_json(&keys))
+        .replace("__DIALOG_JS__", DIALOG_JS)
+        .replace("__LIVE_JS__", include_str!("../ui/settings_live.js"))
         .replace("__SETTINGS__", &script_json(settings));
     page(ctx, "Settings", SETTINGS_CSS, &body)
 }
@@ -1248,6 +1417,87 @@ pub fn update_page(ctx: &PageContext<'_>, state: &serde_json::Value) -> String {
     page(ctx, "Update", UPDATE_CSS, &body)
 }
 
+// --------------------------------------------------------------------------------------
+// Memory
+// --------------------------------------------------------------------------------------
+
+const MEMORY_CSS: &str = r#"
+  .mem-sum { display: flex; gap: 1px; margin-bottom: 10px; background: var(--line); border: 1px solid var(--line); }
+  .mem-sum div { flex: 1; padding: 14px 16px; background: var(--surface); }
+  .mem-sum b { display: block; margin-bottom: 4px; font-size: 1.5em; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .mem-sum small, .mem-note { color: var(--muted); line-height: 1.5; }
+  .mem { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
+  .mem th, .mem td { padding: 7px 12px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; }
+  .mem th { color: var(--muted); font-size: 0.86em; font-weight: 600; }
+  .mem .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .mem small { display: block; color: var(--faint); overflow-wrap: anywhere; }
+"#;
+
+/// Memory of all of Tern's processes. The numbers arrive through `ternMemory`; the page asks for
+/// them only while it is visible.
+pub fn memory_page(ctx: &PageContext<'_>) -> String {
+    let body = r#"
+<div class="page">
+  <div class="head"><span class="ic">&#xE950;</span><h1>Memory</h1><span class="count" id="count"></span></div>
+  <div class="mem-sum">
+    <div><b id="s-private"></b>Private working set<br><small>RAM that only Tern uses</small></div>
+    <div><b id="s-commit"></b>Commit<br><small>Private memory in RAM or in the page file</small></div>
+    <div><b id="s-ws"></b>Working set<br><small>Counts shared memory once per process, so it is too high</small></div>
+  </div>
+  <p class="mem-note" id="ram"></p>
+  <h2 class="group">By component</h2>
+  <table class="mem"><thead><tr><th>Component</th><th class="n">Processes</th><th class="n">Private</th><th class="n">Commit</th><th class="n">Working set</th></tr></thead><tbody id="groups"></tbody></table>
+  <h2 class="group">Tabs</h2>
+  <table class="mem"><thead><tr><th>Tab</th><th>State</th></tr></thead><tbody id="tabs"></tbody></table>
+  <h2 class="group">Every process</h2>
+  <table class="mem"><thead><tr><th>Process</th><th class="n">PID</th><th class="n">Private</th><th class="n">Commit</th><th class="n">Working set</th></tr></thead><tbody id="procs"></tbody></table>
+</div>
+<script>
+(function () {
+  "use strict";
+  __BASE_JS__
+  var $ = function (id) { return document.getElementById(id); };
+  function mb(n) { return n == null ? "n/a" : (n / 1048576).toFixed(n < 104857600 ? 1 : 0) + " MB"; }
+  function cells(p) {
+    return '<td class="n">' + mb(p.private) + '</td><td class="n">' + mb(p.commit) + '</td><td class="n">' + mb(p.working_set) + "</td>";
+  }
+  function add(sum, p) {
+    sum.count++;
+    sum.private = sum.private == null || p.private == null ? null : sum.private + p.private;
+    sum.commit += p.commit;
+    sum.working_set += p.working_set;
+  }
+  function empty(role) { return { role: role, count: 0, private: 0, commit: 0, working_set: 0 }; }
+
+  window.ternMemory = function (s) {
+    var total = empty(""), groups = {}, procs = "", tabs = "";
+    s.processes.forEach(function (p) {
+      add(total, p);
+      add(groups[p.role] || (groups[p.role] = empty(p.role)), p);
+      procs += "<tr><td>" + esc(p.role) + "<small>" + esc(p.detail || p.exe) + '</small></td><td class="n">' + p.pid + "</td>" + cells(p) + "</tr>";
+    });
+    $("count").textContent = total.count + " processes";
+    $("s-private").textContent = mb(total.private);
+    $("s-commit").textContent = mb(total.commit);
+    $("s-ws").textContent = mb(total.working_set);
+    $("ram").textContent = "This PC has " + mb(s.ram_total) + " of RAM, " + mb(s.ram_available) + " are available.";
+    $("groups").innerHTML = Object.keys(groups).map(function (k) { return groups[k]; })
+      .sort(function (a, b) { return b.commit - a.commit; })
+      .map(function (g) { return "<tr><td>" + esc(g.role) + '</td><td class="n">' + g.count + "</td>" + cells(g) + "</tr>"; }).join("");
+    s.tabs.forEach(function (t) { tabs += "<tr><td>" + esc(t.title) + "</td><td>" + esc(t.state) + "</td></tr>"; });
+    $("tabs").innerHTML = tabs;
+    $("procs").innerHTML = procs;
+  };
+  function ask() { if (!document.hidden) send({ type: "memory_refresh" }); }
+  setInterval(ask, 3000);
+  document.addEventListener("visibilitychange", ask);
+  ask();
+})();
+</script>"#
+        .replace("__BASE_JS__", BASE_JS);
+    page(ctx, "Memory", MEMORY_CSS, &body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1268,6 +1518,8 @@ mod tests {
             title: "Rust".into(),
         }];
         let settings = Settings::default();
+        let shortcuts = vec![Shortcut { name: "A</script>".into(), url: "https://example.com/a</script>".into(), ..Shortcut::default() }];
+        assert_eq!(pretty_keys("ctrl+shift+t"), "Ctrl+Shift+T");
         for dark in [true, false] {
             let ctx = PageContext {
                 dark,
@@ -1278,14 +1530,19 @@ mod tests {
             };
             let tag = if dark { "dark" } else { "light" };
             let pages = [
-                ("start", start_page(&ctx, "duckduckgo", &bookmarks, &history)),
-                ("start-empty", start_page(&ctx, "google", &[], &[])),
+                ("start", start_page(&ctx, "duckduckgo", &bookmarks, &history, &shortcuts)),
+                ("start-empty", start_page(&ctx, "google", &[], &[], &[])),
+                ("downloads", downloads_page(&ctx)),
+                ("shortcuts", shortcuts_page(&ctx)),
+                ("privacy", privacy_page(&ctx)),
+                ("tutorial", tutorial_page(&ctx, &settings)),
                 ("settings", settings_page(&ctx, &settings, "C:\\tern")),
                 ("history", history_page(&ctx, &history)),
                 ("bookmarks", bookmarks_page(&ctx, &bookmarks)),
                 ("passwords-new", passwords_page(&ctx, false, false, &[])),
                 ("passwords-locked", passwords_page(&ctx, true, false, &[])),
                 ("passwords-open", passwords_page(&ctx, true, true, &[("github.com", "octocat", "s3cret")])),
+                ("memory", memory_page(&ctx)),
                 (
                     "update-idle",
                     update_page(
@@ -1305,7 +1562,7 @@ mod tests {
                 ),
                 (
                     "silent",
-                    silent_page(&ctx, "brave", &[("System", "Linux".into())], &json!({ "phase": "connect", "progress": 5, "detail": "x" })),
+                    silent_page(&ctx, "brave", &[("System", "Linux".into())], &json!({ "phase": "connect", "progress": 5, "detail": "x" }), &["example.com"]),
                 ),
             ];
             for (name, html) in pages {

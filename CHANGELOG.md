@@ -2,6 +2,37 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.5.0
+
+- **Website permissions:** camera, microphone, location, notifications, clipboard, pop-ups, automatic
+  downloads and more, each Allow, Block or Ask per website. Websites ask in a bar above the page;
+  click the symbol left of the address to change them, or Settings -> Permissions.
+- **Download manager** (`tern://downloads`, Ctrl+J): progress, pause, resume, cancel, open, show in
+  folder. Files go to `C:\Download` unless you choose another folder in Settings -> Downloads.
+- **Profiles:** separate history, bookmarks, cookies, permissions, settings, passwords and tabs.
+  Switch in the bar at the bottom or in Settings -> Profiles.
+- **Shortcuts** (`tern://shortcuts`, Ctrl+Shift+D adds the current website) with folders and drag and
+  drop, also on the start page.
+- **Privacy dashboard** (`tern://privacy`): blocked trackers, cookies and storage per website.
+- **Silent Tern website exceptions** (Settings -> Silent Tern): chosen websites use your normal
+  connection instead of Tor and see your real IP address. Everything else keeps using Tor. If a
+  website keeps repeating its security check, Silent Tern offers to add it.
+- **Developer tools:** F12, page information and the engine task manager in the new main menu.
+- The start page and a tutorial (`tern://tutorial`) open at every start next to your restored tabs.
+  The tutorial can be turned off in Settings -> Search and startup.
+- Pop-ups that open without a click now ask first.
+- The CAPTCHA helper no longer runs in Silent Tern.
+- Background tabs now sleep after 60 seconds (Settings -> Tabs and memory): the page stays exactly
+  as it is, but it is frozen and the engine can let go of its memory. Pinned tabs, tabs with sound
+  and tabs with a running download stay awake.
+- Unloading a tab no longer loses its Back/Forward pages or its scroll position, and tabs with
+  text you typed are not unloaded.
+- A minimized Tern stops drawing and uses less memory. Pages no longer lay out again for it.
+- New page `tern://memory`: what every part of Tern uses, including all engine processes.
+- Fixed: a tab that had played music for a while could be unloaded in the pause between two songs.
+
+Credits to beta (1542993046549831817) for finding some bugs I forgot about.
+
 ## 0.4.0
 
 - For agents and AI IDEs: `tern --headless [--json] <url>` loads a page in a hidden window with

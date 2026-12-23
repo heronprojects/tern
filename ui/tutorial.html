@@ -1,0 +1,242 @@
+<div class="layout">
+  <nav class="side">
+    <div class="title"><span class="ic">&#xE7BE;</span>Tutorial</div>
+    <div class="tut-find"><input id="find" type="search" placeholder="Search the tutorial" spellcheck="false"></div>
+    <div id="toc"></div>
+    <div class="path" id="progress"></div>
+  </nav>
+  <main><div class="inner" id="all">
+    <section id="welcome" data-icon="&#xE80F;">
+      <h2>Welcome to Tern</h2>
+      <p>A small, keyboard-first browser. Pick a topic on the left, search, or just read on. Buttons open the real thing.</p>
+      <div class="card tut">
+        <p>The <b>address bar</b> (<kbd>__K_focus_url__</kbd>) takes addresses and searches. Try <code>example.com</code>, <code>weather tomorrow</code> or <code>tern://history</code>.</p>
+        <p>The <b>&#x2026; button</b> at the right end of the toolbar is the main menu: downloads, shortcuts, privacy, profiles, developer tools and this tutorial.</p>
+        <p>The <b>symbol left of the address</b> (a lock on secure websites) opens the menu for the current website.</p>
+        <p><button class="btn" data-nav="tern://start">Open the start page</button> <button class="btn" data-nav="tern://settings">Open Settings</button></p>
+      </div>
+    </section>
+    <section id="tabs" data-icon="&#xE8A9;">
+      <h2>Tabs</h2>
+      <p>Open, sort, pin and find your way back.</p>
+      <div class="card tut"><ul>
+        <li><kbd>__K_new_tab__</kbd> opens a tab, <kbd>__K_close_tab__</kbd> closes it, <kbd>__K_reopen_tab__</kbd> brings the last one back.</li>
+        <li>Drag a tab to move it. The middle mouse button closes it. Right-click a tab to pin, mute or duplicate it.</li>
+        <li>Background tabs fall asleep after a while and are unloaded later to save memory. Pinned tabs, tabs with sound and tabs with a running download stay awake. Text you typed is not lost.</li>
+        <li><button class="btn" data-nav="tern://memory">See memory use</button> <button class="btn" data-nav="tern://settings#tabs">Change the times</button></li>
+      </ul></div>
+    </section>
+    <section id="find-zoom" data-icon="&#xE721;">
+      <h2>Find, zoom, copy</h2>
+      <p>Work with the page you are on.</p>
+      <div class="card tut"><ul>
+        <li><kbd>__K_find__</kbd> finds text. <kbd>Enter</kbd> goes to the next match, <kbd>Shift+Enter</kbd> to the previous one.</li>
+        <li><kbd>__K_zoom_in__</kbd> and <kbd>__K_zoom_out__</kbd> zoom, <kbd>__K_zoom_reset__</kbd> resets it. <kbd>Ctrl</kbd> with the mouse wheel works too.</li>
+        <li>Outside text fields: <kbd>H</kbd> goes back, <kbd>L</kbd> forward, <kbd>y</kbd> <kbd>y</kbd> copies the address.</li>
+      </ul></div>
+    </section>
+    <section id="bookmarks" data-icon="&#xE734;">
+      <h2>Bookmarks and history</h2>
+      <p>Pages you want to keep, and pages you have seen.</p>
+      <div class="card tut"><ul>
+        <li>The star in the address bar or <kbd>__K_toggle_bookmark__</kbd> adds or removes a bookmark.</li>
+        <li>Both also appear as suggestions while you type an address.</li>
+        <li><button class="btn" data-nav="tern://bookmarks">Bookmarks</button> <button class="btn" data-nav="tern://history">History</button></li>
+      </ul></div>
+    </section>
+    <section id="shortcuts" data-icon="&#xE71D;">
+      <h2>Website shortcuts</h2>
+      <p>Your favourite websites on the start page, in folders if you like. They are separate from bookmarks.</p>
+      <div class="card tut"><ol>
+        <li>Open a website and press <kbd>__K_add_shortcut__</kbd>, or choose <b>Add to shortcuts</b> in the website menu.</li>
+        <li>Change the name, the icon or the folder in the dialog and confirm.</li>
+        <li>On the shortcuts page, drag cards to sort them or to move them into another folder.</li>
+      </ol><p><button class="btn" data-nav="tern://shortcuts">Open shortcuts</button></p></div>
+    </section>
+    <section id="downloads" data-icon="&#xE896;">
+      <h2>Downloads</h2>
+      <p>All files in one list, with pause, resume and cancel.</p>
+      <div class="card tut"><ul>
+        <li><kbd>__K_downloads__</kbd> or the arrow button in the toolbar opens the list. The button shows how many are running.</li>
+        <li>Downloads go on when you switch tabs, go to another website or close the tab. Closing Tern ends them; Tern asks first.</li>
+        <li>Resuming only works if the website supports it.</li>
+        <li>Files are saved in <code>C:\Download</code> unless you choose another folder. If the folder cannot be used, Tern asks for a new one instead of saving somewhere else.</li>
+        <li>Tern never opens a file by itself.</li>
+        <li><button class="btn" data-nav="tern://downloads">Open downloads</button> <button class="btn" data-nav="tern://settings#downloads">Choose the folder</button></li>
+      </ul></div>
+    </section>
+    <section id="permissions" data-icon="&#xE8D7;">
+      <h2>Website permissions</h2>
+      <p>Camera, microphone, location, notifications, clipboard, pop-ups and more, for each website.</p>
+      <div class="card tut"><ul>
+        <li>When a website wants something, a bar appears above the page: <b>Allow</b> and <b>Block</b> are remembered, <b>Allow once</b> is not.</li>
+        <li>Change your mind any time: click the symbol left of the address and pick <b>Ask</b>, <b>Allow</b> or <b>Block</b>. Reload the page if it already uses the camera or microphone.</li>
+        <li>Windows that open because you clicked something always open. The pop-up setting is about the ones you did not ask for.</li>
+        <li><button class="btn" data-nav="tern://settings#permissions">All permissions</button></li>
+      </ul></div>
+    </section>
+    <section id="privacy" data-icon="&#xE72E;">
+      <h2>Privacy dashboard</h2>
+      <p>What was blocked, what websites have stored, and how to delete it.</p>
+      <div class="card tut"><ul>
+        <li>See blocked trackers, cookies and storage per website, and clear one website or everything.</li>
+        <li>To clear only the website you are on, use <b>Clear data of this website</b> in the website menu.</li>
+        <li><button class="btn" data-nav="tern://privacy">Open the dashboard</button> <button class="btn" data-nav="tern://settings#privacy">Tracker blocking</button></li>
+      </ul></div>
+    </section>
+    <section id="passwords" data-icon="&#xE8D7;">
+      <h2>Tern Passwords</h2>
+      <p>An encrypted vault on this PC, locked with one master password.</p>
+      <div class="card tut"><ol>
+        <li>Create the vault. The master password is not stored anywhere: if you forget it, the logins are lost.</li>
+        <li>While the vault is unlocked, Tern saves new logins and fills in known ones.</li>
+        <li>Lock it on the same page. It is also locked after every start.</li>
+      </ol><p><button class="btn" data-nav="tern://passwords">Open Tern Passwords</button></p></div>
+    </section>
+    <section id="profiles" data-icon="&#xE77B;">
+      <h2>Profiles</h2>
+      <p>Separate browsers in one, for example private and work.</p>
+      <div class="card tut"><ul>
+        <li>Each profile has its own history, bookmarks, shortcuts, cookies, permissions, settings, downloads list, tabs and password vault.</li>
+        <li>The active profile is shown in the bar at the bottom. Click it to switch. Tern restarts with the other data; your tabs are saved.</li>
+        <li>Deleting a profile deletes all of its data for good.</li>
+        <li><button class="btn" data-nav="tern://settings#profiles">Manage profiles</button></li>
+      </ul></div>
+    </section>
+    <section id="silent" data-icon="&#xE727;">
+      <h2>Silent Tern</h2>
+      <p>A black window that goes through the Tor network and forgets everything when you close it.</p>
+      <div class="card tut"><ul>
+        <li><kbd>__K_silent__</kbd> opens it; the normal window closes. The first time, Tor is downloaded.</li>
+        <li>Websites see the address of a Tor exit and a made-up PC. There is a new identity at every start.</li>
+        <li>Downloads, camera, microphone, location and notifications are switched off there.</li>
+        <li>Pages load slower. If you sign in somewhere, that website still knows who you are.</li>
+      </ul></div>
+    </section>
+    <section id="exceptions" data-icon="&#xE7BA;">
+      <h2>Silent Tern: website exceptions</h2>
+      <p>For websites that do not work through Tor.</p>
+      <div class="card tut"><ul>
+        <li>In <b>Settings &#x2192; Silent Tern &#x2192; Website Exceptions</b>, add a domain and choose if its subdomains are included.</li>
+        <li class="warn">An enabled exception uses your normal connection. That website sees your real IP address.</li>
+        <li>All other websites keep using Tor, also the ones a page loads things from. The bar at the bottom says <b>Normal connection, not Tor</b> while you are on an exception.</li>
+        <li>If a website keeps repeating its security check through Tor, Silent Tern offers to add it. Tern does not solve such checks for you.</li>
+        <li><button class="btn" data-nav="tern://settings#exceptions">Website exceptions</button></li>
+      </ul></div>
+    </section>
+    <section id="assistant" data-icon="&#xE8F2;">
+      <h2>Tern Assistant</h2>
+      <p>A small AI that runs on this PC (needs 8 GB of memory and a 2.1 GB download).</p>
+      <div class="card tut"><ul>
+        <li><kbd>__K_assistant__</kbd> opens the panel. Ask <i>why is the sky blue?</i> or say <i>open Wikipedia</i>.</li>
+        <li>The eye button allows or forbids reading the page you are on. The text stays on this PC.</li>
+        <li>Its searches open in Silent Tern. It is small, so it can be wrong.</li>
+      </ul></div>
+    </section>
+    <section id="devtools" data-icon="&#xE943;">
+      <h2>Developer tools</h2>
+      <p>The engine's own tools: console, network, elements, sources, performance.</p>
+      <div class="card tut"><ul>
+        <li><kbd>__K_devtools__</kbd>, or right-click a page and choose <b>Inspect</b>.</li>
+        <li>The main menu also has <b>Page information</b> and the engine's <b>task manager</b> under Developer.</li>
+      </ul></div>
+    </section>
+    <section id="agents" data-icon="&#xE756;">
+      <h2>For scripts and AI agents</h2>
+      <p>Read a page without a window. It uses a throwaway profile, never yours.</p>
+      <div class="card tut"><ul>
+        <li><code>tern --headless https://example.com</code> prints title, address and text. Add <code>--json</code> for JSON.</li>
+        <li><code>tern --mcp</code> is a small MCP server with one tool, <code>fetch_page</code>.</li>
+      </ul></div>
+    </section>
+    <section id="updates" data-icon="&#xE896;">
+      <h2>Updates</h2>
+      <p>New versions come from GitHub.</p>
+      <div class="card tut"><p>Tern tells you when there is a new version and installs it when you say so. <button class="btn" data-nav="tern://update">Check for updates</button></p></div>
+    </section>
+    <section id="keys" data-icon="&#xE765;">
+      <h2>Keyboard shortcuts</h2>
+      <p>Your current ones. <button class="btn" data-nav="tern://settings#keys">Change them</button></p>
+      <div class="card"><table class="keys"><tbody id="key-rows"></tbody></table></div>
+    </section>
+    <div class="empty hidden" id="nothing">Nothing in the tutorial matches.</div>
+    <p class="mut-note">Tern opens this page at every start. <button class="btn" data-nav="tern://settings#search">Turn that off</button></p>
+  </div></main>
+</div>
+<style>
+  .tut { padding: 6px 18px; line-height: 1.6; }
+  .tut ul, .tut ol { margin: 10px 0; padding-left: 18px; }
+  .tut li { margin: 7px 0; }
+  .tut code, .path code { padding: 1px 5px; background: var(--surface-2); border: 1px solid var(--line); font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.92em; }
+  .tut-find { padding: 0 14px 12px; }
+  .tut-find input { width: 100%; }
+  .side { overflow-y: auto; }
+  .side button.nav { height: 30px; flex: 0 0 auto; }
+  .side button.nav .ok { margin-left: auto; color: var(--ok); }
+  .side .path { padding-top: 14px; }
+  section h2 { display: flex; align-items: center; }
+  section h2 label { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 0.78em; font-weight: 400; }
+  .mut-note { color: var(--muted); }
+  main { padding-bottom: 50vh; }
+</style>
+<script>
+(function () {
+  "use strict";
+  __BASE_JS__
+  var KEYS = __KEYS__;
+  var $ = function (id) { return document.getElementById(id); };
+  $("key-rows").innerHTML = KEYS.map(function (k) { return "<tr><td>" + esc(k.label) + "</td><td><kbd>" + esc(k.combo) + "</kbd></td></tr>"; }).join("");
+  var parts = Array.prototype.slice.call(document.querySelectorAll("section")), done = {}, navs = {};
+  // Which topics are ticked off is remembered in this profile.
+  try { done = JSON.parse(localStorage.getItem("done")) || {}; } catch (_) {}
+  function progress() {
+    var n = parts.filter(function (s) { return done[s.id]; }).length;
+    $("progress").textContent = n + " of " + parts.length + " topics done";
+    parts.forEach(function (s) { navs[s.id].querySelector(".ok").textContent = done[s.id] ? "\uE73E" : ""; });
+  }
+  parts.forEach(function (s) {
+    var b = document.createElement("button"), h = s.querySelector("h2");
+    b.className = "nav";
+    b.innerHTML = '<span class="ic">' + s.getAttribute("data-icon") + "</span>" + esc(h.textContent) + '<span class="ic ok"></span>';
+    b.addEventListener("click", function () { s.scrollIntoView({ block: "start" }); history.replaceState(null, "", "#" + s.id); });
+    $("toc").appendChild(b);
+    navs[s.id] = b;
+    var tick = document.createElement("label");
+    tick.innerHTML = '<input type="checkbox"> Got it';
+    tick.firstChild.checked = !!done[s.id];
+    tick.firstChild.addEventListener("change", function () {
+      done[s.id] = tick.firstChild.checked;
+      try { localStorage.setItem("done", JSON.stringify(done)); } catch (_) {}
+      progress();
+    });
+    h.appendChild(tick);
+  });
+  progress();
+  $("find").addEventListener("input", function () {
+    var words = $("find").value.trim().toLowerCase().split(/\s+/), any = false;
+    parts.forEach(function (s) {
+      var text = s.textContent.toLowerCase();
+      var hit = words.every(function (w) { return text.indexOf(w) !== -1; });
+      any = any || hit;
+      s.classList.toggle("hidden", !hit);
+      navs[s.id].classList.toggle("hidden", !hit);
+    });
+    $("nothing").classList.toggle("hidden", any);
+    window.scrollTo(0, 0);
+  });
+  function sync() {
+    var now = parts[0];
+    parts.forEach(function (s) { if (!s.classList.contains("hidden") && s.getBoundingClientRect().top < 120) now = s; });
+    parts.forEach(function (s) { navs[s.id].classList.toggle("on", s === now); });
+  }
+  window.addEventListener("scroll", sync, { passive: true });
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-nav]");
+    if (b) open(b.getAttribute("data-nav"), true);
+  });
+  function jump() { var el = location.hash.length > 1 && $(location.hash.slice(1)); if (el) el.scrollIntoView({ block: "start" }); }
+  window.addEventListener("hashchange", jump);
+  jump();
+  sync();
+})();
+</script>

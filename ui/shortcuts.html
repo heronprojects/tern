@@ -1,0 +1,164 @@
+<style>
+  .folder { margin-bottom: 22px; }
+  .folder h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 1em; font-weight: 600; }
+  .folder h2 span { flex: 1; }
+  .folder h2 button { height: 24px; padding: 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; min-height: 42px; }
+  .folder.over .grid { outline: 1px dashed var(--accent); outline-offset: 3px; }
+  .sc { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 6px 0 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; }
+  .sc:hover { border-color: var(--faint); }
+  .sc.dragging { opacity: 0.4; }
+  .sc.before { box-shadow: -3px 0 0 var(--accent); }
+  .sc .fav { flex: 0 0 16px; display: flex; }
+  .sc .fav img { width: 16px; height: 16px; }
+  .sc .t { flex: 1; min-width: 0; }
+  .sc .t b, .sc .t small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sc .t b { font-weight: 500; }
+  .sc .t small { color: var(--faint); }
+  .sc button { flex: 0 0 auto; width: 24px; height: 24px; border: 0; background: transparent; color: var(--muted); font-size: 11px; visibility: hidden; }
+  .sc:hover button, .sc button:focus-visible { visibility: visible; }
+  .sc button:hover { color: var(--text); background: var(--hover); }
+  .hint { color: var(--faint); }
+</style>
+<div class="page">
+  <div class="head">
+    <span class="ic">&#xE71D;</span><h1>Shortcuts</h1><span class="count" id="count"></span><span class="grow"></span>
+    <div class="filter"><span class="ic">&#xE721;</span><input id="filter" type="search" placeholder="Search shortcuts" spellcheck="false"></div>
+    <button class="btn" id="add-folder">New folder</button>
+    <button class="btn primary" id="add">Add shortcut</button>
+  </div>
+  <div id="out"></div>
+  <p class="hint">Drag shortcuts to sort them or to move them into another folder. They also appear on the start page.</p>
+</div>
+<script>
+(function () {
+  "use strict";
+  __BASE_JS__
+  __DIALOG_JS__
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { groups: [], items: [] }, dragged = null;
+  var out = $("out");
+
+  function icon(it) {
+    if (!it.icon) return favHtml(it.url);
+    return '<img alt="" src="' + esc(it.icon) + '" onerror="this.outerHTML=\'<span class=letter>' + esc((it.name || "?").charAt(0).replace(/[^\w]/, "?")) + '</span>\'">';
+  }
+  function card(it) {
+    return '<div class="sc" draggable="true" data-item="' + it.id + '" title="' + esc(it.url) + '"><span class="fav">' + icon(it) + '</span><span class="t"><b>' +
+      esc(it.name) + "</b><small>" + esc(hostOf(it.url)) + '</small></span><button class="ic" data-edit="' + it.id + '" title="Edit">&#xE70F;</button>' +
+      '<button class="ic" data-del="' + it.id + '" title="Delete">&#xE74D;</button></div>';
+  }
+  function render() {
+    var q = $("filter").value.trim().toLowerCase();
+    var items = S.items.filter(function (it) { return !q || (it.name + " " + it.url).toLowerCase().indexOf(q) !== -1; });
+    $("count").textContent = S.items.length + (S.items.length === 1 ? " website" : " websites");
+    if (!S.items.length && !S.groups.length) {
+      out.innerHTML = '<div class="empty"><span class="ic">&#xE71D;</span>No shortcuts yet. Add your favourite websites here.</div>';
+      return;
+    }
+    var html = "";
+    [{ id: 0, name: S.groups.length ? "Without folder" : "All" }].concat(S.groups).forEach(function (g, i) {
+      var mine = items.filter(function (it) { return it.group === g.id; });
+      if (q && !mine.length) return;
+      html += '<div class="folder" data-folder="' + g.id + '"><h2><span>' + esc(g.name) + "</span>" + (g.id ?
+        (i > 1 ? '<button class="btn" data-up="' + g.id + '" title="Move folder up">\u2191</button>' : "") +
+        (i < S.groups.length ? '<button class="btn" data-down="' + g.id + '" title="Move folder down">\u2193</button>' : "") +
+        '<button class="btn" data-rename="' + g.id + '">Rename</button><button class="btn danger" data-delfolder="' + g.id + '">Delete</button>' : "") +
+        '</h2><div class="grid">' + (mine.length ? mine.map(card).join("") : '<span class="hint">Empty. Drag shortcuts here.</span>') + "</div></div>";
+    });
+    out.innerHTML = html || '<div class="empty">Nothing matches.</div>';
+  }
+
+  function find(list, id) { return list.filter(function (x) { return x.id === Number(id); })[0]; }
+  function edit(it, fresh) {
+    dialog(fresh ? "Add shortcut" : "Edit shortcut",
+      '<label class="dlg-field">Website address<input type="text" id="x-url" spellcheck="false" placeholder="example.com" value="' + esc(it.url) + '"></label>' +
+      '<label class="dlg-field">Name<input type="text" id="x-name" maxlength="80" placeholder="Taken from the address if empty" value="' + esc(it.name) + '"></label>' +
+      '<label class="dlg-field">Icon address<input type="text" id="x-icon" spellcheck="false" placeholder="The website\'s own icon if empty" value="' + esc(it.icon) + '"></label>' +
+      '<label class="dlg-field">Folder<select id="x-group"><option value="0">No folder</option>' + S.groups.map(function (g) {
+        return '<option value="' + g.id + '"' + (g.id === it.group ? " selected" : "") + ">" + esc(g.name) + "</option>";
+      }).join("") + "</select></label>", fresh ? "Add shortcut" : "Save", function (f) {
+        send({ type: "shortcut_save", shortcut: { id: it.id, url: f("x-url").value, name: f("x-name").value, icon: f("x-icon").value, group: Number(f("x-group").value) } });
+      });
+  }
+  function folder(g) {
+    dialog(g.id ? "Rename folder" : "New folder", '<label class="dlg-field">Name<input type="text" id="x-name" maxlength="60" value="' + esc(g.name) + '"></label>',
+      g.id ? "Rename" : "Create", function (f) { send({ type: "group_save", id: g.id, name: f("x-name").value }); });
+  }
+  function blank(more) { return Object.assign({ id: 0, name: "", url: "", icon: "", group: 0 }, more || {}); }
+
+  $("add").addEventListener("click", function () { edit(blank(), true); });
+  $("add-folder").addEventListener("click", function () { folder({ id: 0, name: "" }); });
+  $("filter").addEventListener("input", render);
+  function clicked(e) {
+    var b = e.target.closest("button"), item = e.target.closest("[data-item]");
+    if (!b) {
+      if (item && e.button < 2) open(find(S.items, item.getAttribute("data-item")).url, e.button === 1 || e.ctrlKey);
+      return;
+    }
+    if (e.button !== 0) return;
+    var id = b.getAttribute("data-edit");
+    if (id) return edit(find(S.items, id), false);
+    if ((id = b.getAttribute("data-del"))) {
+      var it = find(S.items, id);
+      return dialog("Delete shortcut?", "<p>" + esc(it.name) + " (" + esc(hostOf(it.url)) + ") is removed from your shortcuts.</p>", "Delete",
+        function () { send({ type: "shortcut_delete", id: it.id }); }, true);
+    }
+    if ((id = b.getAttribute("data-rename"))) return folder(find(S.groups, id));
+    if ((id = b.getAttribute("data-delfolder"))) {
+      return dialog("Delete folder?", "<p>The folder " + esc(find(S.groups, id).name) + " is deleted. Its shortcuts stay, without a folder.</p>", "Delete folder",
+        function () { send({ type: "group_delete", id: Number(id) }); }, true);
+    }
+    if ((id = b.getAttribute("data-up"))) return send({ type: "group_move", id: Number(id), up: true });
+    if ((id = b.getAttribute("data-down"))) return send({ type: "group_move", id: Number(id), up: false });
+  }
+  out.addEventListener("click", clicked);
+  out.addEventListener("auxclick", clicked);
+  out.addEventListener("mousedown", function (e) { if (e.button === 1) e.preventDefault(); });
+
+  function marks(folderEl, before) {
+    Array.prototype.forEach.call(out.querySelectorAll(".over, .before"), function (el) { el.classList.remove("over", "before"); });
+    if (folderEl) folderEl.classList.add("over");
+    if (before) before.classList.add("before");
+  }
+  // The shortcut the dragged one would be put in front of.
+  function target(e) {
+    var over = e.target.closest && e.target.closest("[data-item]");
+    if (!over) return null;
+    var r = over.getBoundingClientRect();
+    if (e.clientX < r.left + r.width / 2) return over;
+    var next = over.nextElementSibling;
+    return next && next.hasAttribute("data-item") ? next : null;
+  }
+  out.addEventListener("dragstart", function (e) {
+    var el = e.target.closest && e.target.closest("[data-item]");
+    if (!el) return;
+    dragged = Number(el.getAttribute("data-item"));
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", el.title);
+    el.classList.add("dragging");
+  });
+  out.addEventListener("dragover", function (e) {
+    var f = dragged != null && e.target.closest("[data-folder]");
+    if (!f) return;
+    e.preventDefault();
+    marks(f, target(e));
+  });
+  out.addEventListener("drop", function (e) {
+    var f = dragged != null && e.target.closest("[data-folder]");
+    if (!f) return;
+    e.preventDefault();
+    var before = target(e);
+    send({ type: "shortcut_move", id: dragged, group: Number(f.getAttribute("data-folder")), before: before ? Number(before.getAttribute("data-item")) : null });
+  });
+  out.addEventListener("dragend", function () { dragged = null; marks(null, null); render(); });
+
+  window.ternData = function (next) {
+    S = next;
+    render();
+    // "Add shortcut" for the website that was open.
+    if (next.draft) edit(blank(next.draft), true);
+  };
+  send({ type: "page_data" });
+})();
+</script>

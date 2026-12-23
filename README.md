@@ -165,7 +165,10 @@ cargo build --release
 
 The code lives in a few small modules: `main.rs` (window, tabs, layout), `pages.rs` (built-in
 pages), `assistant.rs` and `tools.rs` (local AI, downloads), `passwords.rs` (vault),
-`persona.rs` and `tor.rs` (Silent Tern), `update.rs` (updater).
+`persona.rs` and `tor.rs` (Silent Tern), `update.rs` (updater), `memory.rs` (the `tern://memory`
+page), `trail.rs` (Back/Forward of unloaded tabs), `permissions.rs`, `downloads.rs`, `profiles.rs`,
+`shortcuts.rs`, `privacy.rs`, `exceptions.rs` and `router.rs` (Silent Tern website exceptions), and
+`features.rs` (connects these with the window).
 
 ## License
 

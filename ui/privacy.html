@@ -1,0 +1,130 @@
+<style>
+  .tiles3 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin-bottom: 10px; background: var(--line); border: 1px solid var(--line); }
+  .tiles3 div { padding: 14px 16px; background: var(--surface); }
+  .tiles3 b { display: block; font-size: 1.5em; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tiles3 small, .mut { color: var(--muted); line-height: 1.5; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
+  td, th { padding: 7px 12px; border-bottom: 1px solid var(--line-soft); text-align: left; }
+  th { color: var(--muted); font-size: 0.86em; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td .btn { height: 24px; padding: 0 9px; }
+  .opts { border: 1px solid var(--line); background: var(--surface); }
+  .opts > div { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); }
+  .opts > div:last-child { border-bottom: 0; }
+  .opts span { flex: 1; }
+  .opts small { display: block; color: var(--faint); }
+  .on { color: var(--ok); }
+  .bar2 { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .bar2 .filter { margin-left: auto; }
+</style>
+<div class="page">
+  <div class="head"><span class="ic">&#xE72E;</span><h1>Privacy</h1><span class="count" id="profile"></span></div>
+  <div class="tiles3">
+    <div><b id="n-trackers">0</b><small>Trackers blocked</small></div>
+    <div><b id="n-cookies">&hellip;</b><small>Cookies</small></div>
+    <div><b id="n-storage">&hellip;</b><small>Website storage found</small></div>
+    <div><b id="n-perms">0</b><small>Websites with permissions</small></div>
+  </div>
+  <p class="mut" id="since"></p>
+
+  <h2 class="group">Blocked trackers</h2>
+  <div class="two"><div id="t-trackers"></div><div id="t-sites"></div></div>
+  <p class="mut">Counts requests that scripts of a page tried to send to known trackers. Requests from embedded frames are blocked too, but not counted.
+    <button class="btn" id="stats-reset">Reset numbers</button></p>
+
+  <h2 class="group">Website data</h2>
+  <div class="bar2"><span class="mut">Cookies, databases and caches that websites keep in this profile.</span>
+    <button class="btn" id="again">Check again</button>
+    <div class="filter"><span class="ic">&#xE721;</span><input id="filter" type="search" placeholder="Search websites" spellcheck="false"></div></div>
+  <div id="t-data"><div class="empty">Reading&hellip;</div></div>
+  <p class="mut">Storage is checked for websites in your history, open tabs and permissions. Local storage is cleared with the rest, but the engine does not report its size.</p>
+
+  <h2 class="group">Permissions</h2>
+  <div id="t-perms"></div>
+
+  <h2 class="group">Privacy settings</h2>
+  <div class="opts" id="opts"></div>
+
+  <h2 class="group">Clear for all websites</h2>
+  <div class="opts">
+    <div><span>Cookies, cache and website storage<small>Signs you out of websites.</small></span><button class="btn danger" id="clear-data">Clear browsing data</button></div>
+    <div><span>History<small id="n-history"></small></span><button class="btn danger" id="clear-history">Clear history</button></div>
+    <div><span>Download list<small>Files stay on the PC.</small></span><button class="btn danger" id="clear-downloads">Clear list</button></div>
+  </div>
+
+  <h2 class="group">Silent Tern</h2>
+  <div class="opts">
+    <div><span>Browse through Tor<small>New identity every time, nothing is kept.</small></span><button class="btn" id="silent">Open Silent Tern</button></div>
+    <div><span>Website exceptions<small id="n-ex"></small></span><button class="btn" data-nav="tern://settings#silent">Silent Tern settings</button></div>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  __BASE_JS__
+  __DIALOG_JS__
+  var $ = function (id) { return document.getElementById(id); };
+  var S = null, sites = null;
+  function top(title, map) {
+    var keys = Object.keys(map).sort(function (a, b) { return map[b] - map[a]; }).slice(0, 10);
+    return "<table><tr><th>" + title + '</th><th class="n">Blocked</th></tr>' + (keys.length ? keys.map(function (k) {
+      return "<tr><td>" + esc(k) + '</td><td class="n">' + map[k] + "</td></tr>";
+    }).join("") : '<tr><td colspan="2" class="mut">Nothing blocked yet</td></tr>') + "</table>";
+  }
+  function drawData() {
+    if (!sites) return;
+    var q = $("filter").value.trim().toLowerCase(), cookies = 0, bytes = 0;
+    sites.forEach(function (s) { cookies += s.cookies; bytes += s.bytes; });
+    $("n-cookies").textContent = cookies;
+    $("n-storage").textContent = size(bytes);
+    var list = sites.filter(function (s) { return s.site.indexOf(q) !== -1; })
+      .sort(function (a, b) { return b.bytes - a.bytes || b.cookies - a.cookies; });
+    $("t-data").innerHTML = list.length ? '<table><tr><th>Website</th><th class="n">Cookies</th><th class="n">Storage</th><th></th></tr>' + list.map(function (s) {
+      return "<tr><td>" + esc(s.site) + '</td><td class="n">' + s.cookies + '</td><td class="n">' + size(s.bytes) +
+        '</td><td class="n"><button class="btn danger" data-do="clear" data-id="' + esc(s.site) + '" data-sure="Clear and sign out?">Clear</button></td></tr>';
+    }).join("") + "</table>" : '<div class="empty">' + (q ? "No website matches." : "No website data is stored.") + "</div>";
+  }
+  function opt(label, note, on, nav) {
+    return "<div><span>" + label + "<small>" + note + '</small></span><b class="' + (on ? "on" : "") + '">' + (on ? "On" : "Off") +
+      '</b><button class="btn" data-nav="' + nav + '">Change</button></div>';
+  }
+  window.ternData = function (next) {
+    if (next.sites) { sites = next.sites; drawData(); return; }
+    S = next;
+    $("profile").textContent = "Profile: " + S.profile;
+    $("n-trackers").textContent = S.stats.total;
+    $("since").textContent = "Trackers counted since " + when(S.stats.since) + ".";
+    $("t-trackers").innerHTML = top("Tracker", S.stats.trackers);
+    $("t-sites").innerHTML = top("Website", S.stats.sites);
+    $("n-perms").textContent = S.permissions.length;
+    $("n-history").textContent = S.history + (S.history === 1 ? " page" : " pages") + " saved";
+    var active = S.exceptions.filter(function (x) { return x.enabled; }).length;
+    $("n-ex").textContent = active ? active + " active: these websites see your real IP address" : "None active: every website uses Tor";
+    $("t-perms").innerHTML = '<div class="opts">' + (S.permissions.length ? S.permissions.map(function (p) {
+      return "<div><span>" + esc(p.site) + "<small>" + S.kinds.filter(function (k) { return p.list[k.id]; }).map(function (k) {
+        return esc(k.label) + ": " + esc(p.list[k.id]);
+      }).join(", ") + '</small></span><button class="btn danger" data-do="perm" data-id="' + esc(p.site) + '">Reset</button></div>';
+    }).join("") : "<div><span>No website has a saved permission.</span></div>") +
+      '<div><span></span><button class="btn" data-nav="tern://settings#permissions">Manage permissions</button></div></div>';
+    $("opts").innerHTML = opt("Block common trackers", "Stops page scripts from contacting known ad and analytics hosts.", S.settings.block_trackers, "tern://settings#privacy") +
+      opt("Restore tabs on startup", "Keeps your open tabs and sign-ins between starts.", S.settings.restore_session, "tern://settings#search") +
+      opt("Assistant may read pages", "Only on this PC, only when you ask. Change it with the eye button in the assistant panel.", S.settings.assistant_page_access, "tern://tutorial#assistant");
+  };
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-nav]");
+    if (b) open(b.getAttribute("data-nav"), false);
+  });
+  function read() { send({ type: "page_data" }); }
+  actions($("t-data"), function (_, site) { send({ type: "site_clear", site: site }); });
+  actions($("t-perms"), function (_, site) { send({ type: "permission_clear", site: site }); });
+  $("filter").addEventListener("input", drawData);
+  $("again").addEventListener("click", read);
+  $("silent").addEventListener("click", function () { send({ type: "action", action: "silent" }); });
+  confirmClick($("stats-reset"), "Click again to reset", function () { send({ type: "stats_reset" }); });
+  confirmClick($("clear-data"), "Click again to clear", function () { send({ type: "clear", target: "cache" }); setTimeout(read, 1500); });
+  confirmClick($("clear-history"), "Click again to clear", function () { send({ type: "clear", target: "history" }); setTimeout(read, 200); });
+  confirmClick($("clear-downloads"), "Click again to clear", function () { send({ type: "download_clear" }); });
+  read();
+})();
+</script>

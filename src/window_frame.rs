@@ -12,7 +12,8 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, DefWindowProcW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsZoomed, MessageBoxW,
-    SetWindowPos, ShowWindow, GWL_STYLE, MB_ICONERROR, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
+    SetWindowPos, ShowWindow, GWL_STYLE, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_YESNO,
+    NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WA_ACTIVE, WM_ACTIVATE,
     WM_NCCALCSIZE, WS_THICKFRAME,
 };
@@ -197,8 +198,21 @@ pub fn process_runs(pid: u32) -> bool {
     }
 }
 
+fn message_box(owner: HWND, text: &str, style: u32) -> i32 {
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide("Tern").as_ptr(), style) }
+}
+
+pub fn info_box(owner: HWND, text: &str) {
+    message_box(owner, text, MB_ICONINFORMATION);
+}
+
+/// A yes/no question; "No" is preselected.
+pub fn confirm_box(owner: HWND, text: &str) -> bool {
+    message_box(owner, text, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
+}
+
 /// There is no console, so a failed start has to be shown in a window.
 pub fn error_box(text: &str) {
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    unsafe { MessageBoxW(0, wide(text).as_ptr(), wide("Tern").as_ptr(), MB_ICONERROR) };
+    message_box(0, text, MB_ICONERROR);
 }
