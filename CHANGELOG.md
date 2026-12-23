@@ -2,6 +2,14 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.6
+
+- Fixed: dragging the window by the empty tab bar (and resizing it from the edges) did not move
+  the window. Tern now moves and resizes the window itself with the mouse, and the drag veil
+  stays on for the whole drag.
+- Opening Silent Tern now closes the normal Tern: Tern and Silent Tern are separate modes.
+  Assistant searches still use the hidden Silent Tern without closing anything.
+
 ## 0.3.5
 
 - Tern Assistant can now read the website you are looking at, if you allow it: the first time the

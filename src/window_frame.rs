@@ -1,7 +1,9 @@
 //! Keeps the native window frame (resize borders, shadow, snapping) and only removes its title bar.
 //! winit's undecorated windows have no frame at all, and the page views would cover every edge.
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, WAIT_TIMEOUT, WPARAM};
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_TIMEOUT, WPARAM};
 use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
@@ -9,10 +11,10 @@ use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, SetCurrentProcessExplicitAppUserModelID, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, DefWindowProcW, GetCursorPos, GetWindowLongPtrW, IsZoomed, MessageBoxW, SendMessageW,
-    SetWindowPos, GWL_STYLE, HTCAPTION, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, MB_ICONERROR, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WA_ACTIVE, WM_ACTIVATE, WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WS_THICKFRAME,
+    AllowSetForegroundWindow, DefWindowProcW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsZoomed, MessageBoxW,
+    SetWindowPos, ShowWindow, GWL_STYLE, MB_ICONERROR, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WA_ACTIVE, WM_ACTIVATE,
+    WM_NCCALCSIZE, WS_THICKFRAME,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -83,37 +85,97 @@ pub fn mouse_down() -> bool {
     unsafe { (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 }
 }
 
-/// The Windows border hit code for a resize edge ("nw", "ne", "w", "e", "s", "sw", "se", else north).
-pub fn border_hit(edge: &str) -> usize {
-    (match edge {
-        "nw" => HTTOPLEFT,
-        "ne" => HTTOPRIGHT,
-        "w" => HTLEFT,
-        "e" => HTRIGHT,
-        "s" => HTBOTTOM,
-        "sw" => HTBOTTOMLEFT,
-        "se" => HTBOTTOMRIGHT,
-        _ => HTTOP,
-    }) as usize
-}
-
-/// Moves the window with the mouse until the button is released, or resizes it when `border` is
-/// a border hit code. Sends WM_NCLBUTTONDOWN straight to Windows, which runs its own move or
-/// resize loop. winit's `drag_window` / `drag_resize_window` are not used: they keep a one-shot
-/// "dragging" flag that only clears when such a loop ends, so one laggy click whose button was
-/// already released leaves the window impossible to drag for the rest of the run. The check
-/// below also stops a late "drag" message from moving the window after the button is gone.
-pub fn drag_or_resize(window: &Window, border: Option<usize>) {
+/// Moves the window with the mouse until the left button is released. Tern follows the cursor
+/// itself (cursor deltas + SetWindowPos) instead of asking Windows or winit to start a move
+/// loop: winit's drag_window keeps a one-shot flag that gets stuck forever when a laggy click
+/// releases the button before the loop starts, and the OS loop did not start reliably from our
+/// own message handler either. A maximized window is restored first, the same spot of it staying
+/// under the cursor. The call returns when the drag ends, so the veil can be shown throughout.
+pub fn drag_window(window: &Window) {
     let Some(hwnd) = hwnd(window) else { return };
     if !mouse_down() {
         return;
     }
     unsafe {
-        let mut point = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut point);
-        let lparam = (((point.y as u16 as usize) << 16) | (point.x as u16 as usize)) as LPARAM;
-        let hit = border.unwrap_or(HTCAPTION as usize) as WPARAM;
-        SendMessageW(hwnd, WM_NCLBUTTONDOWN, hit, lparam);
+        let mut cursor = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut cursor);
+        let mut frame: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd, &mut frame);
+        let (mut left, mut top) = (frame.left, frame.top);
+        if IsZoomed(hwnd) != 0 {
+            let across = (cursor.x - frame.left) as f64 / (frame.right - frame.left).max(1) as f64;
+            let down = (cursor.y - frame.top) as f64 / (frame.bottom - frame.top).max(1) as f64;
+            ShowWindow(hwnd, SW_RESTORE);
+            GetWindowRect(hwnd, &mut frame);
+            let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+            left = cursor.x - (across * width as f64).round() as i32;
+            top = cursor.y - (down * height as f64).round() as i32;
+            SetWindowPos(hwnd, 0, left, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        let mut last = cursor;
+        while mouse_down() {
+            let mut now = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut now);
+            if now.x != last.x || now.y != last.y {
+                left += now.x - last.x;
+                top += now.y - last.y;
+                last = now;
+                SetWindowPos(hwnd, 0, left, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+}
+
+/// Resizes the window with the mouse along an edge ("nw", "ne", "w", "e", "s", "sw", "se", "n")
+/// until the button is released. Never below 480 x 320.
+pub fn resize_window(window: &Window, edge: &str) {
+    let Some(hwnd) = hwnd(window) else { return };
+    if !mouse_down() || unsafe { IsZoomed(hwnd) } != 0 {
+        return;
+    }
+    let (west, east, north, south) = (
+        edge.contains('w'),
+        edge.contains('e'),
+        edge.contains('n') || edge.is_empty(),
+        edge.contains('s'),
+    );
+    unsafe {
+        let mut last = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut last);
+        let mut frame: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd, &mut frame);
+        let (mut left, mut top, mut right, mut bottom) = (frame.left, frame.top, frame.right, frame.bottom);
+        while mouse_down() {
+            let mut now = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut now);
+            let (dx, dy) = (now.x - last.x, now.y - last.y);
+            if dx != 0 || dy != 0 {
+                last = now;
+                if west {
+                    left = (left + dx).min(right - 480);
+                }
+                if east {
+                    right = (right + dx).max(left + 480);
+                }
+                if north {
+                    top = (top + dy).min(bottom - 320);
+                }
+                if south {
+                    bottom = (bottom + dy).max(top + 320);
+                }
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    left,
+                    top,
+                    right - left,
+                    bottom - top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
     }
 }
 

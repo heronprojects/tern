@@ -761,6 +761,8 @@ impl App {
             if alive && sent {
                 if !quiet {
                     window_frame::allow_foreground(child.id());
+                    // Opening Silent Tern is a switch: the normal Tern closes.
+                    self.quit_soon();
                 }
                 return;
             }
@@ -779,8 +781,29 @@ impl App {
                     window_frame::allow_foreground(child.id());
                 }
                 self.silent_child = Some(child);
+                if !quiet {
+                    // Opening Silent Tern is a switch: the normal Tern closes.
+                    self.quit_soon();
+                }
             }
             Err(_) => self.toast("Silent Tern could not be started"),
+        }
+    }
+
+    /// Saves everything and ends without needing the event loop at hand (Silent Tern taking
+    /// over). Login cookies are kept first, which takes a moment.
+    fn quit_soon(&mut self) {
+        if self.quit_at.is_some() {
+            return;
+        }
+        self.save_all();
+        if let Some(window) = &self.window {
+            window.set_visible(false);
+        }
+        if self.keep_cookies(true) {
+            self.quit_at = Some(Instant::now() + Duration::from_secs(2));
+        } else {
+            let _ = self.proxy.send_event(UserEvent::Quit);
         }
     }
 
@@ -3225,21 +3248,21 @@ impl App {
                 let win_action = value.get("action").and_then(Value::as_str).unwrap_or("");
                 match win_action {
                     "drag" => {
-                        // A lag can deliver this after the button was already let go; then a
-                        // move loop must not start. The veil stays on for the whole drag because
-                        // the call returns when the button is released.
+                        // Tern follows the cursor itself until the button is released. A late
+                        // request after a lag finds the button already up and does nothing.
+                        // The veil stays on for the whole drag.
                         if window_frame::mouse_down() {
                             if let Some(window) = &self.window {
                                 self.drag_veil(true);
-                                window_frame::drag_or_resize(window, None);
+                                window_frame::drag_window(window);
                                 self.drag_veil(false);
                             }
                         }
                     }
                     "resize" => {
                         if let Some(window) = &self.window {
-                            let hit = window_frame::border_hit(value.get("edge").and_then(Value::as_str).unwrap_or(""));
-                            window_frame::drag_or_resize(window, Some(hit));
+                            let edge = value.get("edge").and_then(Value::as_str).unwrap_or("n");
+                            window_frame::resize_window(window, edge);
                         }
                     }
                     "minimize" => {
