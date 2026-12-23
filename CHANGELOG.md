@@ -2,6 +2,12 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.8
+
+- The Tern icon shown in the middle of the window while dragging is bigger (84 px).
+- Scrollbars are hidden while pages slide (switching, opening and closing tabs) instead of
+  gliding across the screen.
+
 ## 0.3.7
 
 - Tern now lives at github.com/heronprojects/tern; updates come from there.

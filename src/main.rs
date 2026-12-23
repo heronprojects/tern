@@ -289,7 +289,7 @@ const CONTENT_INIT_SCRIPT: &str = r##"
         s.opacity = "0"; s.pointerEvents = "none"; s.backgroundColor = "#242424";
         var pic = document.createElement("img");
         pic.alt = ""; pic.draggable = false;
-        pic.style.width = "56px"; pic.style.height = "56px"; pic.style.opacity = "0.95";
+        pic.style.width = "84px"; pic.style.height = "84px"; pic.style.opacity = "0.95";
         pic.style.transform = "scale(0.92)"; pic.style.transition = "transform 220ms ease";
         ternVeil.appendChild(pic);
         (document.documentElement || document).appendChild(ternVeil);
@@ -315,6 +315,26 @@ const CONTENT_INIT_SCRIPT: &str = r##"
         ternVeilTimer = setTimeout(function () {
           if (ternVeil && ternVeil.style.opacity === "0") ternVeil.style.display = "none";
         }, 280);
+      }
+    } catch (_) {}
+  };
+
+  // While pages slide, scrollbars are hidden; the gutter stays reserved so nothing reflows.
+  window.__ternSlide = function (on) {
+    try {
+      var root = document.documentElement;
+      if (!root) return;
+      if (on) {
+        if (!document.getElementById("tern-sliding-style")) {
+          var style = document.createElement("style");
+          style.id = "tern-sliding-style";
+          style.textContent = "html.tern-sliding{scrollbar-width:none !important;scrollbar-gutter:stable}" +
+            "html.tern-sliding::-webkit-scrollbar{display:none !important}";
+          (document.head || root).appendChild(style);
+        }
+        root.classList.add("tern-sliding");
+      } else {
+        root.classList.remove("tern-sliding");
       }
     } catch (_) {}
   };
@@ -366,6 +386,10 @@ const CONTENT_INIT_SCRIPT: &str = r##"
   }, true);
 })();
 "##;
+
+/// Turns the scrollbars of a sliding page off and back on (see `__ternSlide` in the content script).
+const SLIDE_BARS_HIDE: &str = "window.__ternSlide && window.__ternSlide(true);";
+const SLIDE_BARS_SHOW: &str = "window.__ternSlide && window.__ternSlide(false);";
 
 /// Reads the visible text of the page for the assistant (only when the user allowed it): plain
 /// text with the title and address, cut to what the local model can take. Nothing is kept.
@@ -1733,6 +1757,9 @@ impl App {
                 let _ = old_view.set_memory_usage_level(MemoryUsageLevel::Normal);
                 let _ = new_view.set_memory_usage_level(MemoryUsageLevel::Normal);
                 view_events::raise(if over { new_view } else { old_view });
+                // Scrollbars stay out of the way while pages slide.
+                let _ = old_view.evaluate_script(SLIDE_BARS_HIDE);
+                let _ = new_view.evaluate_script(SLIDE_BARS_HIDE);
             }
             *self.slide.borrow_mut() = Some(Slide { old_id, new_id, start: now, dir, over });
             if over {
@@ -1835,6 +1862,7 @@ impl App {
             if let Some(view) = self.tabs[idx].view.as_ref() {
                 let _ = view.set_bounds(rect);
                 view_events::clip_top(view, 0);
+                let _ = view.evaluate_script(SLIDE_BARS_SHOW);
                 if slide.old_id != self.active_id {
                     view_events::show(view, false);
                     if !self.tabs[idx].audible && !self.tabs[idx].pinned {
@@ -1847,6 +1875,7 @@ impl App {
             if let Some(view) = self.tabs[idx].view.as_ref() {
                 let _ = view.set_bounds(rect);
                 view_events::clip_top(view, 0);
+                let _ = view.evaluate_script(SLIDE_BARS_SHOW);
             }
         }
         // A page that was sliding away because its tab closed is gone for good now.
@@ -2063,6 +2092,9 @@ impl App {
                         view_events::show(next_view, true);
                         view_events::raise(leaving);
                         let _ = next_view.focus();
+                        // Scrollbars stay out of the way while pages slide.
+                        let _ = leaving.evaluate_script(SLIDE_BARS_HIDE);
+                        let _ = next_view.evaluate_script(SLIDE_BARS_HIDE);
                         true
                     } else {
                         false
