@@ -2,6 +2,12 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.12
+
+- Fixed Silent Tern dragging: the page used the normal dark veil colour, which left dark bars
+  at the top/bottom and a lighter box around the icon. The page veil now takes the exact colour
+  of the window's veil (Silent Tern's own #161616), so the whole window fades as one piece.
+
 ## 0.3.11
 
 - The Tern icon in the middle of the window while dragging is bigger again (116 px).

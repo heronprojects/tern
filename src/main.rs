@@ -279,7 +279,7 @@ const CONTENT_INIT_SCRIPT: &str = r##"
   // The drag veil: the page fades to the theme colour with the Tern icon while the window is
   // dragged (together with the chrome).
   var ternVeil = null, ternVeilTimer = 0;
-  window.__ternVeil = function (on, icon) {
+  window.__ternVeil = function (on, icon, bg) {
     try {
       if (!ternVeil) {
         ternVeil = document.createElement("div");
@@ -296,7 +296,9 @@ const CONTENT_INIT_SCRIPT: &str = r##"
       }
       var dark = true;
       try { dark = window.matchMedia("(prefers-color-scheme: dark)").matches; } catch (_) {}
-      ternVeil.style.backgroundColor = dark ? "#242424" : "#e6e6e6";
+      // The colour comes from Tern itself so the page veil matches the window's.
+      var veilBg = bg || (dark ? "#242424" : "#e6e6e6");
+      ternVeil.style.backgroundColor = veilBg;
       // While the veil is up a scrollbar turns invisible and its strip takes the veil colour.
       // Nothing is hidden or resized, so the page (and the centred icon) does not move a pixel.
       var veilRoot = document.documentElement;
@@ -308,7 +310,7 @@ const CONTENT_INIT_SCRIPT: &str = r##"
             "background-color:var(--tern-veil-bg,#242424) !important;scrollbar-gutter:stable}";
           (document.head || veilRoot).appendChild(veilStyle);
         }
-        veilRoot.style.setProperty("--tern-veil-bg", dark ? "#242424" : "#e6e6e6");
+        veilRoot.style.setProperty("--tern-veil-bg", veilBg);
         veilRoot.classList.toggle("tern-veilbars", !!on);
       }
       var img = ternVeil.firstChild;
@@ -1960,7 +1962,21 @@ impl App {
     fn drag_veil(&self, on: bool) {
         self.chrome_eval(&format!("window.tern && tern.veil({on});"));
         if let Some(view) = self.active_view() {
-            let js = format!("window.__ternVeil && window.__ternVeil({on}, {});", json_string(&self.icon_url));
+            // The page draws the same veil, so it must use the same colour as the chrome's.
+            // Silent Tern has its own near-black; a mismatched page veil leaves dark bars at
+            // the top and a lighter box around the icon.
+            let veil = if self.silent.is_some() {
+                "#161616"
+            } else if self.dark {
+                "#242424"
+            } else {
+                "#e6e6e6"
+            };
+            let js = format!(
+                "window.__ternVeil && window.__ternVeil({on}, {}, {});",
+                json_string(&self.icon_url),
+                json_string(veil)
+            );
             let _ = view.evaluate_script(&js);
         }
     }
