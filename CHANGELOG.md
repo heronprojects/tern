@@ -2,6 +2,17 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.5.3
+
+- **Fixed: the made-up PC of Silent Tern gave itself away.** Websites that look for a masked browser
+  found replaced functions with the wrong shape (wrong number of arguments, a getter without a
+  name), browser features that had simply been removed, empty device and voice lists, graphics
+  values answered before the page had asked, and a made-up Chrome name in front of an engine that
+  everything else said was Edge. The made-up PC now keeps the engine's own name, leaves every
+  browser feature in place and only changes what would identify this computer: processor count,
+  memory, screen size, graphics card, canvas and audio fingerprints, device and voice lists,
+  battery and WebGPU.
+
 ## 0.5.2
 
 - **Fixed: endless security checks in Silent Tern.** A website and its check went through different

@@ -1074,8 +1074,7 @@ impl App {
     /// Draws a new identity and starts Tor. Until Tor is ready there is no way out at all, because
     /// the browser engine only knows this one proxy.
     fn start_silent(&mut self, dir: &Path, screen: (u32, u32)) {
-        let engine = wry::webview_version().unwrap_or_default();
-        let persona = Persona::random(&engine, screen, self.more.silent.disguise);
+        let persona = Persona::random(screen, self.more.silent.disguise);
         let tor_port = tools::free_port();
         // The engine only knows this one address. Without the router there are no exceptions.
         let rules = exceptions::load(&self.config_dir);
