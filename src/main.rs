@@ -281,9 +281,6 @@ const CONTENT_INIT_SCRIPT: &str = r##"
   var ternVeil = null, ternVeilTimer = 0;
   window.__ternVeil = function (on, icon) {
     try {
-      // While the veil is up the scrollbar goes away with it instead of staying bright.
-      var veilRoot = document.documentElement;
-      if (veilRoot) veilRoot.classList.toggle("tern-hidebars", !!on || !window.__ternShowBars);
       if (!ternVeil) {
         ternVeil = document.createElement("div");
         var s = ternVeil.style;
@@ -300,6 +297,20 @@ const CONTENT_INIT_SCRIPT: &str = r##"
       var dark = true;
       try { dark = window.matchMedia("(prefers-color-scheme: dark)").matches; } catch (_) {}
       ternVeil.style.backgroundColor = dark ? "#242424" : "#e6e6e6";
+      // While the veil is up a scrollbar turns invisible and its strip takes the veil colour.
+      // Nothing is hidden or resized, so the page (and the centred icon) does not move a pixel.
+      var veilRoot = document.documentElement;
+      if (veilRoot) {
+        if (!document.getElementById("tern-veil-style")) {
+          var veilStyle = document.createElement("style");
+          veilStyle.id = "tern-veil-style";
+          veilStyle.textContent = "html.tern-veilbars{scrollbar-color:transparent transparent !important;" +
+            "background-color:var(--tern-veil-bg,#242424) !important;scrollbar-gutter:stable}";
+          (document.head || veilRoot).appendChild(veilStyle);
+        }
+        veilRoot.style.setProperty("--tern-veil-bg", dark ? "#242424" : "#e6e6e6");
+        veilRoot.classList.toggle("tern-veilbars", !!on);
+      }
       var img = ternVeil.firstChild;
       if (icon && img.getAttribute("src") !== icon) img.setAttribute("src", icon);
       clearTimeout(ternVeilTimer);

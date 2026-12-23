@@ -2,6 +2,12 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.10
+
+- Fixed: while dragging, the Tern icon in the middle shifted a few pixels to the right (and back
+  on release) when scrollbars were shown. During the drag a scrollbar now just turns invisible
+  and its strip takes the veil colour, without changing the page width, so the icon stays put.
+
 ## 0.3.9
 
 - Scrollbars are now hidden on every page by default: pages scroll with the mouse wheel.
