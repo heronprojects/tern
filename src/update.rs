@@ -18,7 +18,7 @@ use windows_sys::Win32::Networking::WinHttp::{
 };
 
 /// GitHub repository the releases come from (`owner/name`).
-pub const REPO: &str = "voltcli/tern";
+pub const REPO: &str = "heronprojects/tern";
 /// The file every release carries.
 const ASSET: &str = "tern.exe";
 

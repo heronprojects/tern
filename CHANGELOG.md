@@ -2,6 +2,10 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.3.7
+
+- Tern now lives at github.com/heronprojects/tern; updates come from there.
+
 ## 0.3.6
 
 - Fixed: dragging the window by the empty tab bar (and resizing it from the edges) did not move

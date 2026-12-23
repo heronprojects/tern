@@ -120,7 +120,7 @@ Every shortcut can be changed in Settings -> Keyboard.
 
 ## Download
 
-Grab the newest `tern.exe` from the [Releases](https://github.com/voltcli/tern/releases) page and run it. Tern is portable
+Grab the newest `tern.exe` from the [Releases](https://github.com/heronprojects/tern/releases) page and run it. Tern is portable
 and needs no installer; your profile lives in `%APPDATA%\Tern` (data you add yourself: settings,
 history, bookmarks, and the encrypted password vault).
 
