@@ -414,35 +414,9 @@ pub fn start_page(
     ctx: &PageContext<'_>,
     search_engine: &str,
     bookmarks: &[Bookmark],
-    history: &[HistoryEntry],
     shortcuts: &[Shortcut],
 ) -> String {
-    let (label, items): (&str, Vec<_>) = if bookmarks.is_empty() {
-        let mut seen = Vec::<&str>::new();
-        let recent = history
-            .iter()
-            .filter(|h| {
-                if seen.contains(&h.url.as_str()) {
-                    false
-                } else {
-                    seen.push(&h.url);
-                    true
-                }
-            })
-            .take(8)
-            .map(|h| json!({ "url": h.url, "title": h.title }))
-            .collect();
-        ("Recently visited", recent)
-    } else {
-        (
-            "Bookmarks",
-            bookmarks
-                .iter()
-                .take(8)
-                .map(|b| json!({ "url": b.url, "title": b.title }))
-                .collect(),
-        )
-    };
+    let items: Vec<_> = bookmarks.iter().take(8).map(|b| json!({ "url": b.url, "title": b.title })).collect();
 
     let body = r#"
 <div class="center">
@@ -456,29 +430,19 @@ pub fn start_page(
 </div>
 <div class="foot">
   <span><kbd>Ctrl+L</kbd> address bar</span>
-  <span><kbd>Ctrl+F</kbd> find</span>
-  <span><kbd>Ctrl+R</kbd> reload</span>
   <span><kbd>H</kbd> <kbd>L</kbd> back / forward</span>
-  <span><kbd>Ctrl+Shift+N</kbd> Silent Tern</span>
-  <span><kbd>Ctrl+Shift+A</kbd> Assistant</span>
   <span class="sep"></span>
-  <a data-nav="tern://downloads">Downloads</a>
-  <a data-nav="tern://bookmarks">Bookmarks</a>
-  <a data-nav="tern://history">History</a>
-  <a data-nav="tern://passwords">Passwords</a>
   <a data-nav="tern://privacy">Privacy</a>
   <a data-nav="tern://tutorial">Tutorial</a>
-  <a data-nav="tern://settings">Settings</a>
 </div>
 <script>
 (function () {
   "use strict";
   __BASE_JS__
   var ITEMS = __ITEMS__;
-  var LABEL = __LABEL__;
   var wrap = document.getElementById("tiles-wrap");
   if (ITEMS.length) {
-    var html = '<div class="label">' + esc(LABEL) + '</div><div class="tiles">';
+    var html = '<div class="label">Bookmarks</div><div class="tiles">';
     ITEMS.forEach(function (it, i) {
       html += '<div class="tile" data-i="' + i + '" title="' + esc(it.url) + '"><span class="fav">' +
         favHtml(it.url) + '</span><span class="t">' + esc(it.title || hostOf(it.url)) + '</span></div>';
@@ -517,7 +481,6 @@ pub fn start_page(
         .replace("__ICON__", ctx.icon_url)
         .replace("__ENGINE__", engine_name(search_engine))
         .replace("__BASE_JS__", BASE_JS)
-        .replace("__LABEL__", &script_json(label))
         .replace("__SHORTCUTS__", &script_json(&shortcuts[..shortcuts.len().min(15)]))
         .replace("__ITEMS__", &script_json(&items));
     page(ctx, "Start", START_CSS, &body)
@@ -1089,6 +1052,21 @@ pub fn history_page(ctx: &PageContext<'_>, history: &[HistoryEntry]) -> String {
       return;
     }
     var html = "", lastDay = "", open = false;
+    function row(h, time) {
+      return '<div class="item" data-url="' + esc(h.url) + '" title="' + esc(h.url) + '">' +
+        '<span class="time">' + esc(time) + '</span><span class="fav">' + favHtml(h.url) + '</span>' +
+        '<span class="title">' + esc(h.title || h.url) + '</span><span class="host">' + esc(hostOf(h.url)) + '</span></div>';
+    }
+    function clock(h) {
+      return h.time ? new Date(h.time * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+    }
+    if (!q) {
+      // The last five different pages; everything follows below, sorted by day.
+      var seen = {};
+      var latest = ALL.filter(function (h) { return !seen[h.url] && (seen[h.url] = true); }).slice(0, 5);
+      html = '<div id="latest"><div class="group">Latest viewed</div><div class="list">' +
+        latest.map(function (h) { return row(h, clock(h)); }).join("") + "</div></div>";
+    }
     list.forEach(function (h) {
       var d = new Date((h.time || 0) * 1000);
       var label = h.time ? dayLabel(d) : "Earlier";
@@ -1097,10 +1075,7 @@ pub fn history_page(ctx: &PageContext<'_>, history: &[HistoryEntry]) -> String {
         html += '<div class="group">' + esc(label) + '</div><div class="list">';
         lastDay = label; open = true;
       }
-      var time = h.time ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
-      html += '<div class="item" data-url="' + esc(h.url) + '" title="' + esc(h.url) + '">' +
-        '<span class="time">' + esc(time) + '</span><span class="fav">' + favHtml(h.url) + '</span>' +
-        '<span class="title">' + esc(h.title || h.url) + '</span><span class="host">' + esc(hostOf(h.url)) + '</span></div>';
+      html += row(h, clock(h));
     });
     if (open) html += "</div>";
     out.innerHTML = html;
@@ -1508,11 +1483,15 @@ mod tests {
     fn render_all_pages() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/page-dump");
         std::fs::create_dir_all(&dir).unwrap();
-        let history = vec![HistoryEntry {
+        let mut history = vec![HistoryEntry {
             url: "https://example.com/a</script>".into(),
             title: "Example \"quoted\" <b>".into(),
             time: 1_766_000_000,
         }];
+        // One page twice, so "Latest viewed" has something to skip.
+        for page in [1, 1, 2, 3, 4, 5, 6] {
+            history.push(HistoryEntry { url: format!("https://example.com/{page}"), title: format!("page {page}"), time: 1_765_900_000 });
+        }
         let bookmarks = vec![Bookmark {
             url: "https://www.rust-lang.org/".into(),
             title: "Rust".into(),
@@ -1530,8 +1509,8 @@ mod tests {
             };
             let tag = if dark { "dark" } else { "light" };
             let pages = [
-                ("start", start_page(&ctx, "duckduckgo", &bookmarks, &history, &shortcuts)),
-                ("start-empty", start_page(&ctx, "google", &[], &[], &[])),
+                ("start", start_page(&ctx, "duckduckgo", &bookmarks, &shortcuts)),
+                ("start-empty", start_page(&ctx, "google", &[], &[])),
                 ("downloads", downloads_page(&ctx)),
                 ("shortcuts", shortcuts_page(&ctx)),
                 ("privacy", privacy_page(&ctx)),

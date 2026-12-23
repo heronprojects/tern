@@ -86,7 +86,12 @@
   };
   function ask() { if (!document.hidden) send({ type: "page_data" }); }
   document.addEventListener("visibilitychange", ask);
-  actions($("out"), function (what, id) { send({ type: "download_action", id: Number(id), action: what }); });
+  actions($("out"), function (what, id) {
+    if (what === "remove") {
+      return dialog("Remove from the list?", "<p>This only removes the entry. The file stays on your PC.</p>", "Remove",
+        function () { send({ type: "download_action", id: Number(id), action: "remove" }); });
+    }
+    send({ type: "download_action", id: Number(id), action: what }); });
   $("filter").addEventListener("input", render);
   $("change").addEventListener("click", function () { open("tern://settings#downloads", false); });
   confirmClick($("clear"), "Click again. Files stay.", function () { send({ type: "download_clear" }); });

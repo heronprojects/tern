@@ -1653,7 +1653,6 @@ impl App {
                 &ctx,
                 &self.settings.search_engine,
                 &self.bookmarks,
-                &self.history,
                 &self.more.shortcuts.items,
             ),
         }

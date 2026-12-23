@@ -2,6 +2,15 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.5.1
+
+Small hotfix.
+
+- The bar at the bottom of the start page is tidier: what already has a button in the toolbar is gone.
+- "Recently visited" moved from the start page to the top of the history as "Latest viewed" (the
+  last 5 pages). Every visited page is listed below it.
+- Removing a download asks first and says that the file itself is not deleted.
+
 ## 0.5.0
 
 - **Website permissions:** camera, microphone, location, notifications, clipboard, pop-ups, automatic
