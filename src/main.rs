@@ -726,7 +726,7 @@ struct Tab {
     can_forward: bool,
     /// Hash of the tern:// page this tab shows, to notice outdated ones.
     page_hash: u64,
-    /// False until the fake identity is in place (Silent Tern only).
+    /// False until the time zone is in place (Silent Tern only).
     prepared: bool,
     /// Website that waits for the Tor connection.
     waiting: bool,
@@ -1071,10 +1071,10 @@ impl App {
         }
     }
 
-    /// Draws a new identity and starts Tor. Until Tor is ready there is no way out at all, because
+    /// Draws a new time zone and starts Tor. Until Tor is ready there is no way out at all, because
     /// the browser engine only knows this one proxy.
-    fn start_silent(&mut self, dir: &Path, screen: (u32, u32)) {
-        let persona = Persona::random(screen, self.more.silent.disguise);
+    fn start_silent(&mut self, dir: &Path) {
+        let persona = Persona::random();
         let tor_port = tools::free_port();
         // The engine only knows this one address. Without the router there are no exceptions.
         let rules = exceptions::load(&self.config_dir);
@@ -1928,7 +1928,7 @@ impl App {
                 .with_initialization_script(persona.script())
                 .with_permission_handler(|_| PermissionResponse::Deny);
         }
-        // A silent view must not load anything before its disguise is complete.
+        // A silent view must not load anything before its time zone is in place.
         let first_url = if is_silent { "about:blank".to_string() } else { address };
         let builder = builder
             .with_initialization_script(init_script)
@@ -2013,9 +2013,9 @@ impl App {
                         let event = ViewEvent::Prepared;
                         let _ = proxy.send_event(UserEvent::View { tab: tab_id, event });
                     };
-                    if let Err(err) = view_events::disguise(&view, persona, done) {
-                        // Rather no page than one that sees the real computer.
-                        eprintln!("tern: disguise error: {err}");
+                    if let Err(err) = view_events::prepare(&view, persona, done) {
+                        // Rather no page than one that skips Tor.
+                        eprintln!("tern: silent prepare error: {err}");
                         self.toast("This WebView2 Runtime is too old for Silent Tern");
                         return false;
                     }
@@ -3740,7 +3740,7 @@ impl App {
     }
 
     fn on_tab_slept(&mut self, id: u64, agreed: bool) {
-        // Every Silent Tern page has the tools attached that disguise it, which can make the
+        // Every Silent Tern page has the tools attached that set its time zone, which can make the
         // engine refuse. A tab with sound only gets here if the settings do not protect it.
         let silent = self.silent.is_some();
         if let Some(tab) = self.index_of(id).map(|idx| &mut self.tabs[idx]).filter(|tab| tab.asleep) {
@@ -4409,12 +4409,10 @@ impl ApplicationHandler<UserEvent> for App {
         let icon = |size| Icon::from_rgba(icon::rgba(size, mono), size, size).ok();
         let (mut width, mut height) = (1280.0, 820.0);
         let mut position = None;
-        let mut real_screen = (1920, 1080);
         // Centre the window; Windows may otherwise place it partly outside the screen.
         if let Some(monitor) = event_loop.primary_monitor() {
             let scale = monitor.scale_factor();
             let screen = monitor.size().to_logical::<f64>(scale);
-            real_screen = (screen.width as u32, screen.height as u32);
             width = (screen.width - 40.0).min(width);
             height = (screen.height - 90.0).min(height);
             let origin = monitor.position().to_logical::<f64>(scale);
@@ -4431,7 +4429,7 @@ impl ApplicationHandler<UserEvent> for App {
             if let Some(p) = position {
                 position = Some(winit::dpi::LogicalPosition::new(p.x + 52.0, p.y + 46.0));
             }
-            self.start_silent(&dir, real_screen);
+            self.start_silent(&dir);
         }
         let mut attributes = Window::default_attributes()
             .with_title(if mono { "Silent Tern" } else { BRAND })
@@ -4513,8 +4511,8 @@ impl ApplicationHandler<UserEvent> for App {
             Ok(chrome) => {
                 view_events::enable_drag_regions(&chrome);
                 if let Some(silent) = &self.silent {
-                    // The tab strip loads website icons, so it needs the same identity.
-                    let _ = view_events::disguise(&chrome, silent.persona.clone(), || ());
+                    // The tab strip loads website icons, so it gets the same time zone.
+                    let _ = view_events::prepare(&chrome, silent.persona.clone(), || ());
                 }
                 let _ = chrome.load_html(CHROME_HTML);
                 self.chrome = Some(chrome);

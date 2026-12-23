@@ -2,6 +2,17 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.5.4
+
+- **The made-up PC of Silent Tern is gone.** Inventing the processor, memory, screen, graphics card,
+  device and voice lists and fingerprint noise was what websites' security checks kept looping
+  on. Websites now see the real computer, as they did with the made-up PC switched off; the Tor
+  connection, the fresh profile per start and the English language stay as they were.
+- Silent Tern still draws a **new time zone at every start** (and with **New identity**), so two
+  visits are not tied together by the clock. The start page shows which time zone is in use.
+- The "Made-up PC" switch in Silent Tern's settings is gone with it; an old settings file keeps
+  working.
+
 ## 0.5.3
 
 - **Fixed: the made-up PC of Silent Tern gave itself away.** Websites that look for a masked browser

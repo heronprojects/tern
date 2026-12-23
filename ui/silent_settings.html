@@ -13,12 +13,10 @@
       <h2>Connection</h2>
       <p id="tor"></p>
       <div class="card">
-        <div class="set"><div class="txt"><label>New identity</label><small>Closes every tab here and starts again with an empty profile, another made-up PC and new Tor routes.</small></div>
+        <div class="set"><div class="txt"><label>New identity</label><small>Closes every tab here and starts again with an empty profile, a new time zone and new Tor routes.</small></div>
           <div class="ctl"><button class="btn primary" data-do="identity">New identity</button></div></div>
-        <div class="set"><div class="txt"><label for="disguise">Made-up PC</label><small>Websites see an invented Windows PC. Turn it off if websites keep repeating their security check: some do not accept the invented values. They then see your real graphics card, screen and processor count, but still not your IP address. Applies with the next identity.</small></div>
-          <div class="ctl"><input id="disguise" type="checkbox"></div></div>
       </div>
-      <div class="note">Stuck in a security check? Open the menu left of the address and choose <b>New Tor route for this website</b>.
+      <div class="note">Your computer itself is not disguised: websites see your real hardware. Stuck in a security check? Open the menu left of the address and choose <b>New Tor route for this website</b>.
         Some websites block Tor completely; then only a website exception helps.</div>
     </section>
 
@@ -75,7 +73,7 @@
   __BASE_JS__
   __DIALOG_JS__
   var $ = function (id) { return document.getElementById(id); };
-  var FIELDS = ["disguise", "block_trackers", "allow_downloads", "search_engine", "ui_scale", "compact_mode", "show_scrollbars", "show_tutorial"];
+  var FIELDS = ["block_trackers", "allow_downloads", "search_engine", "ui_scale", "compact_mode", "show_scrollbars", "show_tutorial"];
   var D = null;
 
   window.ternTor = function (t) {

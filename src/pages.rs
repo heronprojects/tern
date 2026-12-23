@@ -565,7 +565,7 @@ pub fn silent_page(
     <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Search __ENGINE__ or type an address"></div>
   <div id="tor"><span id="tor-text"></span><div id="bar"><div id="fill"></div></div></div>
   <div class="cols">
-    <div><h2>What websites think your PC is</h2><table>__ROWS__</table></div>
+    <div><h2>What websites get to see</h2><table>__ROWS__</table></div>
     <div><h2>Switched off here</h2><ul>
       <li>History, bookmarks, cookies after closing</li>
       <li>Camera, microphone, location, notifications</li>
@@ -848,7 +848,7 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
       <div class="card">
         <div class="set"><div class="txt"><label>Open Silent Tern</label></div>
           <div class="ctl"><button class="btn" data-do="silent">Open</button></div></div>
-        <div class="set"><div class="txt"><label>Silent Tern settings</label><small>Website exceptions, made-up PC, downloads and more are in Silent Tern itself.</small></div>
+        <div class="set"><div class="txt"><label>Silent Tern settings</label><small>Website exceptions, downloads, trackers and more are in Silent Tern itself.</small></div>
           <div class="ctl"><button class="btn" data-do="silent-settings">Open in Silent Tern</button></div></div>
       </div>
     </section>

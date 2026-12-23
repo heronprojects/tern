@@ -29,8 +29,9 @@ from your normal Tern:
 
 - Every connection goes through **Tor**, nothing else.
 - It starts with a **throwaway profile** and deletes it when it closes.
-- On every start it puts on a **new fake computer identity** (screen, graphics card, processor,
-  memory, time zone, ...), so websites cannot connect two visits to the same machine.
+- On every start it draws a **new time zone** (and speaks English), so the clock does not tie two
+  visits together. Your screen, graphics card and processor are not faked: invented hardware only
+  made websites' security checks repeat.
 - Every website gets **its own Tor route**, shared with everything it loads. You can ask for a new one.
 - It blocks permissions and tracking, it only opens encrypted sites, and downloads are off until you
   allow them.

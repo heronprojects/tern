@@ -173,8 +173,6 @@ pub struct SilentSettings {
     pub show_tutorial: bool,
     pub block_trackers: bool,
     pub allow_downloads: bool,
-    /// Websites see an invented PC.
-    pub disguise: bool,
 }
 
 impl Default for SilentSettings {
@@ -187,7 +185,6 @@ impl Default for SilentSettings {
             show_tutorial: true,
             block_trackers: true,
             allow_downloads: false,
-            disguise: true,
         }
     }
 }
@@ -405,9 +402,14 @@ mod tests {
         let mut silent = SilentSettings::load(&dir, &normal);
         assert_eq!((silent.ui_scale, silent.search_engine.as_str(), silent.allow_downloads), (1.25, "duckduckgo", false));
         assert!(silent.set("allow_downloads", &json!(true)) && silent.set("ui_scale", &json!(9)));
-        assert!(!silent.set("nonsense", &json!(true)) && !silent.set("disguise", &json!("maybe")));
-        assert_eq!((silent.ui_scale, silent.disguise), (1.5, true));
+        // The old "Made-up PC" switch is gone; an old silent.json that still has it is read fine.
+        assert!(!silent.set("nonsense", &json!(true)) && !silent.set("disguise", &json!(true)));
+        assert_eq!(silent.ui_scale, 1.5);
         silent.store(&dir).unwrap();
+        assert_eq!(SilentSettings::load(&dir, &Settings::default()), silent);
+        // A silent.json from before the switch was removed still loads.
+        let raw = std::fs::read_to_string(SilentSettings::path(&dir)).unwrap().replacen('{', "{\"disguise\":true,", 1);
+        std::fs::write(SilentSettings::path(&dir), raw).unwrap();
         assert_eq!(SilentSettings::load(&dir, &Settings::default()), silent);
         std::fs::remove_dir_all(&dir).unwrap();
     }

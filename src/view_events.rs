@@ -28,7 +28,7 @@ use crate::persona::Persona;
 
 #[derive(Debug)]
 pub enum ViewEvent {
-    /// Silent Tern: the fake identity is in place, pages may load now.
+    /// Silent Tern: the time zone is in place, pages may load now.
     Prepared,
     /// Silent Tern: a page wanted this plain http address.
     Http(String),
@@ -320,9 +320,10 @@ fn devtools(
     }
 }
 
-/// Puts the fake identity over this view. Frames and workers run as separate targets: each one is
-/// stopped before its first script, gets the same identity and may continue then.
-pub fn disguise(view: &WebView, persona: Rc<Persona>, done: impl FnOnce() + 'static) -> windows_core::Result<()> {
+/// Gives this view Silent Tern's time zone and closes the ways around the proxy. Frames and
+/// workers run as separate targets: each one is stopped before its first script, gets the same
+/// time zone and may continue then.
+pub fn prepare(view: &WebView, persona: Rc<Persona>, done: impl FnOnce() + 'static) -> windows_core::Result<()> {
     let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true });
     let webview = view.webview();
     let mut token = 0i64;
