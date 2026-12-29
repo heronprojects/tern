@@ -261,7 +261,7 @@ Example: compact, square tabs with a coloured top line and a different font:
 Copy this block, attach `THEMES.md`, and replace the last line with the theme you want:
 
 ```text
-You are making a custom theme for the Tern browser. Read THEMES.md carefully and follow it exactly.
+You are making a custom theme for the Tern browser. First read the full theme guide at https://raw.githubusercontent.com/heronprojects/tern/main/THEMES.md (if that does not load, try https://github.com/heronprojects/tern/blob/main/THEMES.md) and follow it exactly.
 
 Return one valid JSON file for Tern, with this shape:
 {
@@ -274,13 +274,13 @@ Return one valid JSON file for Tern, with this shape:
 
 Hard rules:
 - Use only colour variables listed in THEMES.md (chrome, built-in pages, and shared ones). Names must start with -- and use only letters, digits, - and _.
-- Colour values may only use letters, digits, # ( ) , . % - _ and spaces. Do not use !important, quotes, ; or slashes in colour values.
-- chrome_css and page_css may contain normal CSS rules, @media, @supports and @keyframes. They MUST NOT contain any of: < > \\ url( image-set( image( cross-fade( element( @import @font-face @namespace @document http: https: ftp: file: data: javascript: vbscript: // expression( behavior: -moz-binding. Never use backslashes. No HTML, no scripts, no images, no web fonts.
+- Colour values may only use letters, digits, # ( ) , . % - _ and spaces. Do not use !important, quotes, ; or slashes in colour values. Do not use url() or other load functions in colour values.
+- chrome_css and page_css may contain normal CSS rules, @media, @supports and @keyframes. They MUST NOT contain any of: < > \\ url( src( image-set( image( cross-fade( element( @import @font-face @namespace @document http: https: ftp: file: data: javascript: vbscript: // expression( behavior: -moz-binding. Never use backslashes. No HTML, no scripts, no images, no web fonts.
 - Use only selector names documented in THEMES.md. To change layout variables like --tab-h or --nav-h use !important in chrome_css.
 - Keep the result usable: readable contrast, visible focus/accent colour, nothing important hidden unless asked.
 - Set "dark" correctly for the palette you chose.
 
-Before answering, check your JSON against the rules above. Reply with the JSON file only, in one code block, and tell me the file name to save it as (%APPDATA%\\Tern\\themes\\<name>.json) and that I then pick it in Settings -> Themes.
+Before answering, check your JSON against the rules above. Reply with the JSON file only, in one code block, and tell me the file name to save it as (%APPDATA%\Tern\themes\<name>.json) and that I then pick it in Settings -> Themes.
 
 Theme request: <describe the theme you want here: mood, colours, inspiration, light or dark, any layout changes>
 ```
