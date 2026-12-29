@@ -47,7 +47,7 @@ impl Theme {
     }
 }
 
-/// The themes folder of this user: `%APPDATA%\Tern\themes` (or the old rqute folder).
+/// The themes folder of this user: `%APPDATA%\Tern\themes`.
 pub fn dir() -> PathBuf {
     base_dir().join("themes")
 }
@@ -294,6 +294,36 @@ mod tests {
         assert_eq!(theme.css_vars(), "--accent:#0a7;--frame:#101820;");
         assert!(load_in(&dir, "broken").is_none() && load_in(&dir, "evil").is_none());
         assert!(load_in(&dir, "../aurora").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_theme_can_restyle_the_ui() {
+        let dir = std::env::temp_dir().join(format!("tern-themes-{:x}", crate::tools::random_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ember.json"),
+            r##"{
+                "name": "Ember",
+                "colors": { "--accent": "#ff5500", "--frame": "#101010" },
+                "chrome_css": ":root { --tab-h: 36px !important; } #tabbar { box-shadow: inset 0 -2px 0 var(--accent); }",
+                "page_css": ".head h1 { color: var(--accent); } .card { border-left: 3px solid var(--accent); }"
+            }"##,
+        )
+        .unwrap();
+        let (list, errors) = scan_in(&dir);
+        assert!(errors.is_empty() && list.len() == 1);
+        let theme = load_in(&dir, "ember").unwrap();
+        // Colours reach both the window and the built-in pages.
+        assert!(theme.css_vars().contains("--accent:#ff5500;"));
+        // The window gets its colours, base look and its own CSS.
+        let chrome = theme.chrome_json();
+        assert_eq!(chrome["dark"].as_bool(), Some(true));
+        assert_eq!(chrome["colors"]["--accent"], "#ff5500");
+        assert!(chrome["css"].as_str().unwrap().contains("--tab-h: 36px !important;"));
+        assert!(chrome["css"].as_str().unwrap().contains("#tabbar"));
+        // Built-in pages get their own CSS.
+        assert!(theme.page_css.contains(".head h1") && theme.page_css.contains(".card"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

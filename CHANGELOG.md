@@ -2,6 +2,12 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.6.1
+
+- The data folder is now `%APPDATA%\Tern` again. The old `%APPDATA%\rqute` folder is moved to
+  `%APPDATA%\Tern` on the first start, so tabs, history, logins, settings and themes come with
+  it. Themes are read from `%APPDATA%\Tern\themes`.
+
 ## 0.6.0
 
 - **Custom themes:** put `.json` theme files in `%APPDATA%\Tern\themes` and choose one in

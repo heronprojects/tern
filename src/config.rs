@@ -303,13 +303,20 @@ pub fn base_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
+    profile_root(&base)
+}
+
+/// The data folder under `base` is `Tern`. A folder from before the rename (`rqute`) is moved
+/// to `Tern`, so tabs, history, logins and themes survive. If the move fails, the old folder is
+/// used for this start.
+fn profile_root(base: &Path) -> PathBuf {
     let (dir, old) = (base.join("Tern"), base.join("rqute"));
-    // Keep using the profile from before the rename, so tabs, history and logins survive.
-    if !dir.exists() && old.exists() {
-        old
-    } else {
-        dir
+    if old.exists() && !dir.exists() {
+        if std::fs::rename(&old, &dir).is_err() {
+            return old;
+        }
     }
+    dir
 }
 
 pub fn load_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
@@ -417,5 +424,21 @@ mod tests {
         std::fs::write(SilentSettings::path(&dir), raw).unwrap();
         assert_eq!(SilentSettings::load(&dir, &Settings::default()), silent);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn old_folder_is_moved_to_tern() {
+        let base = std::env::temp_dir().join(format!("tern-root-{:x}", crate::tools::random_u64()));
+        let old = base.join("rqute");
+        std::fs::create_dir_all(old.join("themes")).unwrap();
+        std::fs::write(old.join("settings.json"), "{}").unwrap();
+        std::fs::write(old.join("themes").join("t.json"), "{}").unwrap();
+        assert_eq!(profile_root(&base), base.join("Tern"));
+        assert!(!old.exists());
+        assert!(base.join("Tern").join("settings.json").exists());
+        assert!(base.join("Tern").join("themes").join("t.json").exists());
+        // The next start finds Tern already there and leaves it alone.
+        assert_eq!(profile_root(&base), base.join("Tern"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

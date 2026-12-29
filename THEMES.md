@@ -48,7 +48,7 @@ Put your theme files in the `themes` folder of Tern's data folder:
 %APPDATA%\Tern\themes\
 ```
 
-(If Tern still uses the folder from before the rename, it is `%APPDATA%\rqute\themes\`.)
+A folder from before the rename (`%APPDATA%\rqute`) is moved to `%APPDATA%\Tern` on the first start, so your data and themes come with it.
 
 The folder is created for you. The file name without `.json` is the theme's **id**. For example
 `aurora.json` has the id `aurora`.
@@ -258,10 +258,10 @@ Example: compact, square tabs with a coloured top line and a different font:
 
 ## Prompt for an AI coding agent
 
-Copy this block, attach `THEMES.md`, and replace the last line with the theme you want:
+Copy this block, paste it into your coding AI agent, and replace the last line with the theme you want. The agent reads `THEMES.md` from the link in the prompt:
 
 ```text
-You are making a custom theme for the Tern browser. Read THEMES.md carefully and follow it exactly.
+You are making a custom theme for the Tern browser. First read the full theme guide at https://raw.githubusercontent.com/heronprojects/tern/main/THEMES.md (if that does not load, try https://github.com/heronprojects/tern/blob/main/THEMES.md) and follow it exactly.
 
 Return one valid JSON file for Tern, with this shape:
 {
