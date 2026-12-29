@@ -19,6 +19,10 @@ pub struct PageContext<'a> {
     pub compact: bool,
     /// Black and white, for Silent Tern.
     pub silent: bool,
+    /// Colour variables of the selected custom theme (`--name:value;...`), empty for none.
+    pub theme_vars: &'a str,
+    /// Extra CSS of the selected custom theme for built-in pages, empty for none.
+    pub theme_css: &'a str,
 }
 
 const DARK_VARS: &str = r#"
@@ -320,6 +324,11 @@ fn script_json<T: Serialize + ?Sized>(value: &T) -> String {
 }
 
 fn page(ctx: &PageContext<'_>, title: &str, extra_css: &str, body: &str) -> String {
+    let theme = if ctx.theme_vars.is_empty() && ctx.theme_css.is_empty() {
+        String::new()
+    } else {
+        format!(":root {{{}}}\n{}", ctx.theme_vars, ctx.theme_css)
+    };
     let template = r#"<!doctype html>
 <html lang="en">
 <head>
@@ -328,7 +337,8 @@ fn page(ctx: &PageContext<'_>, title: &str, extra_css: &str, body: &str) -> Stri
 <meta name="color-scheme" content="__SCHEME__">
 <title>__TITLE__</title>
 <style>__STYLE__
-__EXTRA__</style>
+__EXTRA__
+__THEME__</style>
 </head>
 <body__BODYCLASS__>
 __BODY__
@@ -339,6 +349,7 @@ __BODY__
         .replace("__TITLE__", &html_escape(title))
         .replace("__STYLE__", &style(ctx))
         .replace("__EXTRA__", extra_css)
+        .replace("__THEME__", &theme)
         .replace("__BODYCLASS__", if ctx.compact { " class=\"compact\"" } else { "" })
         .replace("__BODY__", body)
 }
@@ -742,6 +753,7 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
   <nav class="side">
     <div class="title"><span class="ic">&#xE713;</span>Settings</div>
     <button class="nav on" data-sec="appearance"><span class="ic">&#xE790;</span>Appearance</button>
+    <button class="nav" data-sec="themes"><span class="ic">&#xE7C3;</span>Themes</button>
     <button class="nav" data-sec="search"><span class="ic">&#xE721;</span>Search and startup</button>
     <button class="nav" data-sec="tabs"><span class="ic">&#xE8A9;</span>Tabs and memory</button>
     <button class="nav" data-sec="privacy"><span class="ic">&#xE72E;</span>Privacy</button>
@@ -824,6 +836,17 @@ pub fn settings_page(ctx: &PageContext<'_>, settings: &Settings, config_dir: &st
     </section>
 
     <div id="live">
+    <section id="themes">
+      <h2>Themes</h2>
+      <p>Custom themes restyle the window and built-in pages. They are visual only: a theme cannot run code or load anything from the internet. The guide <b>THEMES.md</b> in the Tern repository explains every field.</p>
+      <div class="card">
+        <div class="set"><div class="txt"><label for="theme-custom">Custom theme</label><small id="themes-note"></small></div>
+          <div class="ctl"><select id="theme-custom"></select><button class="btn" data-do="themes-refresh">Refresh</button></div></div>
+        <div class="set"><div class="txt"><label>Themes folder</label><small id="themes-dir"></small><small id="themes-errors"></small></div>
+          <div class="ctl"><button class="btn" data-do="themes-open">Open folder</button></div></div>
+      </div>
+    </section>
+
     <section id="downloads">
       <h2>Downloads</h2>
       <p>Changes here and in the next three sections apply at once.</p>
@@ -1525,8 +1548,10 @@ mod tests {
                 ui_scale: 1.0,
                 compact: false,
                 silent: false,
+                theme_vars: "",
+                theme_css: "",
             };
-            let quiet = PageContext { silent: true, dark, icon_url: ctx.icon_url, font_family: "", ui_scale: 1.0, compact: false };
+            let quiet = PageContext { silent: true, dark, icon_url: ctx.icon_url, font_family: "", ui_scale: 1.0, compact: false, theme_vars: "", theme_css: "" };
             let tag = if dark { "dark" } else { "light" };
             let pages = [
                 ("start", start_page(&ctx, "duckduckgo", &bookmarks, &shortcuts)),

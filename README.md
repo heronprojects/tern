@@ -102,6 +102,7 @@ waiting. The changelog is shown on the same page and in [CHANGELOG.md](CHANGELOG
   developer tools.
 - **Clean pages:** scrollbars are hidden by default (the mouse wheel scrolls); Settings ->
   Appearance -> "Show scrollbars" turns them back on.
+- **Custom themes:** put `.json` files in `%APPDATA%\Tern\themes`, then pick one in Settings -> Themes. A theme can change colours and add CSS to the window and built-in pages. Themes are visual only and cannot load anything from the internet. The full guide, with a prompt for AI coding agents, is in [THEMES.md](THEMES.md).
 - **Silent Tern** window with its own taskbar button, tray-free and always separate.
 - Light/dark theme that follows Windows, interface scaling, compact mode.
 

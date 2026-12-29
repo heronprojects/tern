@@ -1604,7 +1604,33 @@
   on("find-close", function () { send({ type: "find_close" }); });
 
   // ---------------- State from Rust ----------------
+  // A custom theme sets colour variables and CSS from a local JSON file. Rust checks all of it
+  // first: no scripts, no HTML, nothing that could load from the network.
+  var themeVars = [];
+  function applyCustomTheme(t) {
+    var root = document.documentElement;
+    themeVars.forEach(function (name) { root.style.removeProperty(name); });
+    themeVars = [];
+    var styleEl = document.getElementById("theme-css");
+    if (!t) {
+      if (styleEl) styleEl.textContent = "";
+      return;
+    }
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "theme-css";
+      document.head.appendChild(styleEl);
+    }
+    var colors = t.colors || {};
+    Object.keys(colors).forEach(function (name) {
+      root.style.setProperty(name, String(colors[name]));
+      themeVars.push(name);
+    });
+    styleEl.textContent = String(t.css || "");
+  }
+
   function applyLayout(next) {
+    applyCustomTheme(next.theme_custom);
     var root = document.documentElement;
     var s = root.style;
     var layout = next.layout || {};

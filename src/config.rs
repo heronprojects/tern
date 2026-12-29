@@ -89,6 +89,8 @@ pub struct Settings {
     pub assistant_page_access: bool,
     /// The assistant already asked "Give Tern Assistant access to the websites you're viewing?".
     pub assistant_asked: bool,
+    /// File name (without `.json`) of the custom theme in the themes folder. Empty: none.
+    pub custom_theme: String,
 }
 
 impl Default for Settings {
@@ -113,6 +115,7 @@ impl Default for Settings {
             keybindings: default_keybindings(),
             assistant_page_access: false,
             assistant_asked: false,
+            custom_theme: String::new(),
         }
     }
 }
@@ -147,6 +150,8 @@ impl Settings {
         }
         self.ui_scale = self.ui_scale.clamp(0.75, 1.5);
         self.font_family = self.font_family.trim().to_string();
+        let theme = self.custom_theme.trim().to_string();
+        self.custom_theme = if crate::themes::valid_id(&theme) { theme } else { String::new() };
         let default_keys = default_keybindings();
         for (action, combo) in default_keys {
             match self.keybindings.get(&action) {

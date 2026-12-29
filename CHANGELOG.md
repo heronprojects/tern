@@ -2,6 +2,18 @@
 
 All notable changes to Tern. Newest first.
 
+## 0.6.0
+
+- **Custom themes:** put `.json` theme files in `%APPDATA%\Tern\themes` and choose one in
+  Settings -> Themes. A theme can change the colours of the window and built-in pages and add
+  CSS to restyle the interface. The folder is created for you, and the Themes card has Refresh
+  and Open folder buttons.
+- Themes are visual only. Tern refuses any theme that contains `url()`, `@import`, `@font-face`,
+  `image-set()`, network addresses, HTML tags or backslash escapes, so a theme cannot run code
+  or load anything from the internet. Refused files are listed with the reason.
+- New guide **THEMES.md**: warning, every field, every colour variable, selectors and a
+  ready-made prompt to give to a coding AI agent.
+
 ## 0.5.4
 
 - **The made-up PC of Silent Tern is gone.** Inventing the processor, memory, screen, graphics card,

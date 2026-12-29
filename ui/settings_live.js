@@ -32,12 +32,33 @@
     }).join("");
   }
 
+  function drawThemes() {
+    var sel = $("theme-custom");
+    if (!sel) return;
+    var list = D.themes || [], current = D.theme_custom || "";
+    var html = '<option value="">None (use the theme above)</option>';
+    list.forEach(function (t) {
+      html += '<option value="' + esc(t.id) + '"' + (t.id === current ? " selected" : "") + ">" + esc(t.name) +
+        (t.dark ? "" : " (light)") + "</option>";
+    });
+    if (current && !list.some(function (t) { return t.id === current; })) {
+      html += '<option value="' + esc(current) + '" selected>' + esc(current) + " (not found)</option>";
+    }
+    sel.innerHTML = html;
+    $("themes-dir").textContent = D.themes_dir || "";
+    $("themes-note").textContent = list.length
+      ? list.length + (list.length === 1 ? " custom theme found." : " custom themes found.")
+      : "No theme files found yet. Put a .json file in the themes folder and press Refresh.";
+    $("themes-errors").textContent = (D.theme_errors || []).join("  |  ");
+  }
+
   window.ternData = function (next) {
     var first = !D;
     D = next;
     $("dl-dir").textContent = D.download_dir;
     $("dl-problem").textContent = D.download_problem || "";
     $("dl-reset").disabled = D.download_dir === D.download_default;
+    drawThemes();
     drawPermissions();
     drawProfiles();
     if (first) jump();
@@ -50,7 +71,9 @@
 
   actions($("live"), function (what, id) {
     var profile = D.profiles[Number(id)];
-    if (what === "dl-choose") send({ type: "download_dir_choose" });
+    if (what === "themes-open") send({ type: "themes_open" });
+    else if (what === "themes-refresh") send({ type: "page_data" });
+    else if (what === "dl-choose") send({ type: "download_dir_choose" });
     else if (what === "dl-reset") send({ type: "download_dir_reset" });
     else if (what === "dl-open") open("tern://downloads", true);
     else if (what === "perm-clear") send({ type: "permission_clear", site: id });
@@ -75,6 +98,9 @@
         'permissions, settings, open tabs and its password vault.</p><p class="warn">This cannot be undone. Downloaded files stay.</p>',
         "Delete profile", function () { send({ type: "profile_delete", id: profile.id }); }, true);
     }
+  });
+  $("theme-custom").addEventListener("change", function () {
+    send({ type: "theme_set", name: $("theme-custom").value });
   });
   $("live").addEventListener("change", function (e) {
     var t = e.target;

@@ -21,6 +21,7 @@ use crate::util::{
     is_web_url, DOWNLOADS_URL, HISTORY_URL, MEMORY_URL, PASSWORDS_URL, PRIVACY_URL, SETTINGS_URL, SHORTCUTS_URL,
     START_URL, TUTORIAL_URL, UPDATE_URL,
 };
+use crate::themes;
 use crate::view_events::{self, ViewEvent};
 use crate::{config, profiles, window_frame, App, Tab, UserEvent};
 
@@ -663,6 +664,29 @@ impl App {
         self.more.silent.store(&self.config_dir)
     }
 
+    /// Picks a custom theme from the themes folder (or "" for none) and applies it at once.
+    fn set_custom_theme(&mut self, name: &str) -> Result<(), String> {
+        if self.silent.is_some() {
+            return Err("Themes are not available in Silent Tern.".into());
+        }
+        let name = name.trim();
+        let theme = if name.is_empty() {
+            None
+        } else {
+            Some(themes::load(name).ok_or("This theme could not be loaded. Check its JSON file and its CSS rules.")?)
+        };
+        self.settings.custom_theme = name.to_string();
+        config::save_settings(&self.config_dir, &self.settings);
+        self.theme = theme;
+        self.dark = self.resolve_dark();
+        self.pages_dirty.set(true);
+        self.apply_theme();
+        self.reload_active_page();
+        self.push_page(SETTINGS_URL);
+        self.push_state();
+        Ok(())
+    }
+
     /// Back to Tor for whatever exception covers `host`.
     fn disable_exception(&mut self, host: &str) {
         while let Some(item) = exceptions::find(&exceptions::load(&self.config_dir), host).cloned() {
@@ -1101,6 +1125,7 @@ impl App {
                     });
                 }
                 let base = config::base_dir();
+                let (themes_list, theme_errors) = themes::scan();
                 json!({
                     "download_dir": self.settings.download_dir,
                     "download_default": downloads::DEFAULT_DIR,
@@ -1109,6 +1134,10 @@ impl App {
                     "permissions": self.permissions_json(),
                     "profile": profiles::current(&base),
                     "profiles": profiles::load(&base).list,
+                    "themes": themes_list.iter().map(|theme| json!({ "id": theme.id, "name": theme.name, "dark": theme.dark })).collect::<Vec<_>>(),
+                    "theme_custom": self.settings.custom_theme,
+                    "themes_dir": themes::dir().to_string_lossy(),
+                    "theme_errors": theme_errors.iter().map(|(file, err)| format!("{file}: {err}")).collect::<Vec<_>>(),
                 })
             }
             DOWNLOADS_URL => self.more.hub.borrow_mut().json(),
@@ -1272,6 +1301,15 @@ impl App {
                     let _ = proxy.send_event(UserEvent::ProfileDeleted { tab: id, result });
                 });
                 return;
+            }
+            (SETTINGS_URL, "theme_set") => self.set_custom_theme(text(value, "name")),
+            (SETTINGS_URL, "themes_open") => {
+                let dir = themes::ensure_dir();
+                std::process::Command::new("explorer.exe")
+                    .arg(&dir)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|_| "Explorer could not be opened.".to_string())
             }
             (SETTINGS_URL, "download_dir_choose") => {
                 self.choose_download_dir();

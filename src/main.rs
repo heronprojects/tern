@@ -16,6 +16,7 @@ mod privacy;
 mod profiles;
 mod router;
 mod shortcuts;
+mod themes;
 mod tools;
 mod tor;
 mod trail;
@@ -821,6 +822,8 @@ struct App {
     closed_tabs: Vec<ClosedTab>,
     system_dark: bool,
     dark: bool,
+    /// The selected custom theme, if any (normal Tern only).
+    theme: Option<themes::Theme>,
     /// Height of the suggestion list over the page, 0 when closed.
     drawer_px: f64,
     find_open: bool,
@@ -996,7 +999,12 @@ impl App {
 
         let web_context = WebContext::new(Some(profile));
         let more = More::new(&config_dir, &settings.download_dir, silent_settings, cli_dir.is_some());
+        let custom_theme = if silent.is_some() || cli_dir.is_some() { None } else { themes::load(&settings.custom_theme) };
+        if silent.is_none() && cli_dir.is_none() {
+            themes::ensure_dir();
+        }
         Self {
+            theme: custom_theme,
             more,
             last_profile: String::new(),
             proxy,
@@ -1482,6 +1490,9 @@ impl App {
     }
 
     fn resolve_dark(&self) -> bool {
+        if let Some(theme) = &self.theme {
+            return theme.dark;
+        }
         match self.settings.theme.as_str() {
             "light" => false,
             "dark" => true,
@@ -1613,6 +1624,10 @@ impl App {
     }
 
     fn page_html(&self, url: &str) -> String {
+        let (theme_vars, theme_css) = match &self.theme {
+            Some(theme) if self.silent.is_none() => (theme.css_vars(), theme.page_css.as_str()),
+            _ => (String::new(), ""),
+        };
         let ctx = PageContext {
             dark: self.dark,
             icon_url: &self.icon_url,
@@ -1620,6 +1635,8 @@ impl App {
             ui_scale: self.settings.ui_scale,
             compact: self.settings.compact_mode,
             silent: self.silent.is_some(),
+            theme_vars: &theme_vars,
+            theme_css,
         };
         // Also if a website asks for one of the others by its inner address.
         let url = if self.silent.is_some() && !SILENT_URLS.contains(&url) { START_URL } else { url };
@@ -1764,6 +1781,7 @@ impl App {
             "url": active_url,
             "title": active_title,
             "theme": if self.dark { "dark" } else { "light" },
+            "theme_custom": self.theme.as_ref().filter(|_| self.silent.is_none()).map(themes::Theme::chrome_json),
             "find_open": self.find_open,
             "find_query": self.find_query,
             "find_status": self.find_status,
@@ -3576,11 +3594,14 @@ impl App {
         new_settings.assistant_asked = self.settings.assistant_asked;
         // Changed by its own button, see features.rs.
         new_settings.download_dir = self.settings.download_dir.clone();
+        // Picked on the live Themes card, not in the saved form.
+        new_settings.custom_theme = self.settings.custom_theme.clone();
         new_settings.sanitize();
         let old_dark = self.dark;
         let old = self.settings.clone();
         self.settings = new_settings;
         config::save_settings(&self.config_dir, &self.settings);
+        self.theme = if self.silent.is_none() { themes::load(&self.settings.custom_theme) } else { None };
         self.dark = self.resolve_dark();
 
         let keymap_json = serde_json::to_string(&self.settings.keybindings)
